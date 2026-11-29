@@ -1,0 +1,121 @@
+import puppeteer from 'puppeteer-core';
+const OUT = process.env.SHOTS;
+const browser = await puppeteer.launch({ browser: 'firefox', executablePath: '/usr/bin/firefox', headless: true, args: ['--width=1600', '--height=1000'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1600, height: 1000 });
+const logs = [];
+page.on('console', (m) => { if (!['timeStamp', 'debug', 'info'].includes(m.type())) logs.push(`[${m.type()}] ${m.text()}`); });
+page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}\n${e.stack ?? ''}`));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let shot = 0;
+const snap = async (name) => page.screenshot({ path: `${OUT}/f${String(++shot).padStart(2, '0')}-${name}.png` });
+const st = () => page.evaluate(() => { const s = window.__cadgod.getState(); return { mode: s.mode.kind, feature: s.feature?.draft.type, sel: s.selection.map((x) => x.kind + ':' + (x.name ?? x.body ?? x.plane ?? '')), status: Object.fromEntries(Object.entries(s.regen?.status ?? {}).map(([k, v]) => [s.doc.features.find((f) => f.id === k)?.name ?? k, v.state + (v.message ? ':' + v.message : '')])), bodies: s.regen?.bodies.map((b) => `${b.name}:${Math.round(b.volume)}:${b.mesh.faces.length}f`) }; });
+const toPage = (p) => page.evaluate((p) => { const vp = window.__cadgod.vp; const r = vp.canvas.getBoundingClientRect(); const V = vp.cam.target.constructor; const q = vp.cam.project(new V(p[0], p[1], p[2])); return [r.left + q.x, r.top + q.y]; }, p);
+const sketchToPage = (u, v) => page.evaluate((u, v) => {
+  const vp = window.__cadgod.vp; const s = window.__cadgod.getState();
+  const fr = s.regen?.sketches[s.sketch.id]?.frame;
+  const w = [0,1,2].map((i) => fr.o[i] + fr.x[i] * u + fr.y[i] * v);
+  const r = vp.canvas.getBoundingClientRect(); const V = vp.cam.target.constructor;
+  const q = vp.cam.project(new V(w[0], w[1], w[2])); return [r.left + q.x, r.top + q.y];
+}, u, v);
+const clickXY = async (xy) => { await page.mouse.move(xy[0], xy[1], { steps: 5 }); await sleep(60); await page.mouse.click(xy[0], xy[1]); await sleep(200); };
+const key = async (k) => { await page.keyboard.press(k); await sleep(200); };
+const ctrl = async (k) => { await page.keyboard.down('Control'); await page.keyboard.press(k); await page.keyboard.up('Control'); await sleep(300); };
+const typeIn = async (t) => { await page.keyboard.type(t, { delay: 25 }); await sleep(100); };
+
+await page.goto('http://localhost:5173/?home', { waitUntil: 'load' });
+await sleep(800);
+await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('New design'))?.click());
+await page.waitForFunction(() => window.__cadgod?.getState().kernelState === 'ready', { timeout: 60000 });
+await sleep(500);
+// base block 50 x 30 x 20 via UI: sketch XY (browser row + Sketch button)
+await page.evaluate(() => [...document.querySelectorAll('.trow')].find((r) => r.textContent.includes('Origin'))?.querySelector('.twist')?.click());
+await sleep(200);
+await page.evaluate(() => [...document.querySelectorAll('.trow')].find((r) => r.textContent.includes('XY plane'))?.click());
+await sleep(150);
+await key('s');
+await sleep(900);
+await key('r');
+await clickXY(await sketchToPage(0, 0));
+await clickXY(await sketchToPage(50, 30));
+await key('Escape');
+await ctrl('Enter');
+await sleep(600);
+await key('e');
+await sleep(1200);
+await typeIn('20'); await key('Enter'); await sleep(600); await key('Enter');
+await sleep(1500);
+console.log('block', JSON.stringify(await st()));
+await page.evaluate(() => window.__cadgod.vp.setView('iso')); await sleep(800);
+// sketch on the top face: click the top face center, then S
+await clickXY(await toPage([25, 15, 20]));
+console.log('top face sel', JSON.stringify((await st()).sel));
+await key('s');
+await sleep(1200);
+console.log('face sketch', JSON.stringify(await st()));
+await key('c');
+const bw = await page.evaluate(() => window.__cadgod.getState().regen.bodies[0].bbox);
+const c1 = await sketchToPage(25, 15);
+await clickXY(c1);
+await clickXY(await sketchToPage(31, 15));
+await key('Escape');
+await snap('face-sketch');
+await ctrl('Enter');
+await sleep(700);
+// extrude cut through all
+await key('e');
+await sleep(1200);
+await page.evaluate(() => {
+  const seg = [...document.querySelectorAll('.seg button')];
+  seg.find((b) => b.textContent === 'Through all')?.click();
+});
+await sleep(400);
+await page.evaluate(() => [...document.querySelectorAll('.seg button')].find((b) => b.textContent === 'Cut')?.click());
+await sleep(400);
+await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Flip ('))?.click());
+await sleep(1200);
+await snap('cut-preview');
+console.log('cut preview', JSON.stringify(await st()));
+await key('Enter');
+await sleep(1500);
+console.log('after cut', JSON.stringify(await st()));
+await page.evaluate(() => window.__cadgod.vp.setView('iso')); await sleep(800);
+await snap('cut');
+// chamfer the hole's top edge via palette: select the edge first
+const holeEdge = await page.evaluate(() => { const b = window.__cadgod.getState().regen.bodies[0]; const e = b.mesh.edges.find((x) => x.curve.type === 'circle' && Math.abs(x.mid[2] - 20) < 1e-6); return e ? e.mid : null; });
+console.log('hole edge mid', JSON.stringify(holeEdge));
+await clickXY(await toPage(holeEdge));
+console.log('edge sel', JSON.stringify((await st()).sel));
+await ctrl('k');
+await typeIn('chamf');
+await snap('palette');
+await key('Enter');
+await sleep(1200);
+await typeIn('1.5'); await key('Enter'); await sleep(800);
+await key('Enter');
+await sleep(1500);
+console.log('after chamfer', JSON.stringify(await st()));
+await snap('chamfer');
+// timeline: suppress the chamfer via context menu, then roll back the marker to 2
+await page.evaluate(async () => { const m = await import('/src/state/model.ts'); });
+await page.evaluate(() => {
+  const chip = [...document.querySelectorAll('.tl-item')].find((e) => e.textContent.includes('Chamfer1'));
+  chip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 600, clientY: 950 }));
+});
+await sleep(300);
+await snap('context-menu');
+await page.evaluate(() => [...document.querySelectorAll('.dropdown .item')].find((e) => e.textContent.includes('Suppress'))?.click());
+await sleep(1500);
+console.log('after suppress', JSON.stringify(await st()));
+// STEP export: intercept the blob
+await page.evaluate(() => { window.__blobs = []; const orig = URL.createObjectURL; URL.createObjectURL = (b) => { window.__blobs.push(b); return orig.call(URL, b); }; });
+await page.evaluate(() => [...document.querySelectorAll('.tool')].find((b) => b.textContent.trim() === 'STEP')?.click());
+await sleep(2500);
+const blobInfo = await page.evaluate(async () => { const b = window.__blobs[window.__blobs.length - 1]; if (!b) return null; const t = await b.text(); return { size: b.size, head: t.slice(0, 40), solids: (t.match(/MANIFOLD_SOLID_BREP/g) || []).length, cyl: (t.match(/CYLINDRICAL_SURFACE/g) || []).length }; });
+console.log('STEP blob', JSON.stringify(blobInfo));
+// light theme
+await page.evaluate(() => [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'Toggle theme')?.click());
+await sleep(800);
+await snap('light-theme');
+console.log('LOGS:\n' + logs.join('\n'));
+await browser.close();

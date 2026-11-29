@@ -1,0 +1,126 @@
+import type { CSSProperties } from 'react';
+
+// Custom CAD icon set: 24x24 grid, 1.6px strokes, round caps.
+
+const P: Record<string, string> = {
+  // generic
+  new: 'M6 3h8l4 4v14H6z M14 3v4h4 M12 11v6 M9 14h6',
+  open: 'M3 7h6l2 2h10v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z',
+  save: 'M5 4h11l3 3v13H5z M8 4v5h7V4 M8 20v-6h8v6',
+  download: 'M12 4v11 M7 10l5 5 5-5 M5 20h14',
+  upload: 'M12 16V5 M7 10l5-5 5 5 M5 20h14',
+  undo: 'M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3',
+  redo: 'M15 14l5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3',
+  search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z M20 20l-4.8-4.8',
+  settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12a7 7 0 0 0 .1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z',
+  sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4',
+  moon: 'M20 14.5A8 8 0 0 1 9.5 4 7 7 0 1 0 20 14.5z',
+  close: 'M6 6l12 12 M18 6L6 18',
+  chevronDown: 'M6 9l6 6 6-6',
+  chevronRight: 'M9 6l6 6-6 6',
+  chevronLeft: 'M15 6l-6 6 6 6',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  eyeOff: 'M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4 M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6 M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  trash: 'M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6',
+  edit: 'M4 20h4L19 9l-4-4L4 16z M13.5 6.5l4 4',
+  more: 'M5 12h.01 M12 12h.01 M19 12h.01',
+  home: 'M3 11l9-7 9 7 M5 9.5V20h5v-6h4v6h5V9.5',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  plus: 'M12 5v14 M5 12h14',
+  minus: 'M5 12h14',
+  copy: 'M9 9h11v11H9z M15 9V4H4v11h5',
+  grid: 'M4 4h16v16H4z M4 9.3h16 M4 14.6h16 M9.3 4v16 M14.6 4v16',
+  magnet: 'M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z M6 8h4 M14 8h4',
+  lock: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 11v5 M12 8h.01',
+  warning: 'M12 3l10 18H2z M12 10v5 M12 18h.01',
+  error: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9 9l6 6 M15 9l-6 6',
+  body: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9',
+  bodies: 'M8 4l6 3.4v6.8L8 17.6 2 14.2V7.4z M16 7.5l6 3.4v6.8l-6 3.4-4-2.3',
+  sketch: 'M3 18l6 3 12-6-6-3z M14 4l3 3-6.5 6.5H7.5v-3z',
+  plane: 'M3 16l6-9h12l-6 9z',
+  origin: 'M12 12m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M12 12V3 M12 12l8 5 M12 12l-8 5',
+  axis: 'M4 20L20 4 M16 4h4v4',
+  fit: 'M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5 M9 9h6v6H9z',
+  camera: 'M3 8h4l2-3h6l2 3h4v12H3z M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  perspective: 'M3 6l7 3v6l-7 3z M10 9l11-4v14l-11-4',
+  ortho: 'M4 6h8v12H4z M12 6h8v12h-8',
+  history: 'M3 12a9 9 0 1 0 3-6.7L3 8 M3 3v5h5 M12 7v5l3 2',
+  folder: 'M3 6h6l2 2h10v11H3z',
+  file: 'M6 3h8l4 4v14H6z M14 3v4h4',
+  keyboard: 'M3 7h18v11H3z M6 10h.01 M10 10h.01 M14 10h.01 M18 10h.01 M7 14h10',
+  play: 'M7 5l12 7-12 7z',
+  skipBack: 'M18 5l-10 7 10 7z M6 5v14',
+  skipFwd: 'M6 5l10 7-10 7z M18 5v14',
+  stepBack: 'M17 5l-9 7 9 7z',
+  stepFwd: 'M7 5l9 7-9 7z',
+  marker: 'M12 3v18 M8 3h8l-4 4z',
+  suppress: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M5.6 5.6l12.8 12.8',
+  palette: 'M12 3a9 9 0 0 0 0 18c1.4 0 2-1 2-2 0-1.5-1.5-1.5-1.5-3 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.5 17 3 12 3z M7.5 11h.01 M10 7h.01 M14.5 7h.01',
+  units: 'M3 8h18v8H3z M7 8v3 M11 8v4 M15 8v3 M19 8v4',
+  // features
+  extrude: 'M4 16l6 3 10-5-6-3z M4 16V8l6-3 10 5v4 M10 19v-8 M10 11l10-5 M7 3v4 M5 5l2-2 2 2',
+  cut: 'M4 8l8-4 8 4v8l-8 4-8-4z M12 4v4 M9 10l3 1.5 3-1.5 M12 11.5v5',
+  fillet: 'M4 20V10a6 6 0 0 1 6-6h10 M4 20h3 M20 4v3 M8 20v-8a4 4 0 0 1 4-4h8',
+  chamfer: 'M4 20V10l6-6h10 M8 20v-8l4-4h8',
+  combine: 'M9 4a5 5 0 1 1 0 10A5 5 0 0 1 9 4z M15 10a5 5 0 1 1 0 10 5 5 0 0 1 0-10z',
+  offsetPlane: 'M3 18l5-7h13l-5 7z M3 11l5-7h13l-5 7 M12 11v-3 M10.5 9.5L12 8l1.5 1.5',
+  // sketch tools
+  line: 'M5 19L19 5 M5 19h.01 M19 5h.01',
+  rect: 'M4 6h16v12H4z',
+  centerRect: 'M4 6h16v12H4z M12 12h.01 M4 6l16 12',
+  circle: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M12 12h.01 M12 12l5.7-5.7',
+  circle3: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M4.4 9.5h.01 M19.6 9.5h.01 M12 20h.01',
+  arc: 'M5 18A9 9 0 0 1 19 9 M12 18h.01 M12 18L5 18 M12 18l7-9',
+  arc3: 'M4 17a9 9 0 0 1 16 0 M4 17h.01 M20 17h.01 M12 8h.01',
+  polygon: 'M12 3l8 5v8l-8 5-8-5V8z',
+  slot: 'M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7z M8 12h8',
+  spline: 'M3 17c3-9 6-9 9-5s6 4 9-5 M3 17h.01 M12 12h.01 M21 7h.01',
+  point: 'M12 12h.01 M8 12h-3 M19 12h-3 M12 8V5 M12 19v-3',
+  dimension: 'M4 8v8 M20 8v8 M4 12h16 M7 9l-3 3 3 3 M17 9l3 3-3 3',
+  trim: 'M6 6l12 12 M4 14l6-6 M14 10l6-6',
+  extend: 'M3 18h11 M14 18l.01 0 M15 18h5 M20 5v14',
+  offset: 'M5 19V9a4 4 0 0 1 4-4h10 M9 19v-8a2 2 0 0 1 2-2h8',
+  mirror: 'M12 3v18 M9 7L3 17h6z M15 7l6 10h-6z',
+  patternCirc: 'M12 5h.01 M17 7h.01 M19 12h.01 M17 17h.01 M12 19h.01 M7 17h.01 M5 12h.01 M7 7h.01 M12 12h.01',
+  patternRect: 'M5 5h4v4H5z M15 5h4v4h-4z M5 15h4v4H5z M15 15h4v4h-4z',
+  sketchFillet: 'M4 20V12a8 8 0 0 1 8-8h8',
+  sketchChamfer: 'M4 20V10l6-6h10',
+  project: 'M4 18l8 3 8-3-8-3z M12 4v8 M9 9l3 3 3-3',
+  construction: 'M4 20L20 4',
+  finish: 'M5 12.5l4.5 4.5L19 7.5',
+  select: 'M6 3l12 8-5.5 1.2L15 18l-2.5 1.2-2.6-5.7L6 17z',
+  // constraints
+  horizontal: 'M4 12h16 M4 12h.01 M20 12h.01',
+  vertical: 'M12 4v16 M12 4h.01 M12 20h.01',
+  coincident: 'M12 12m-3 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M4 4l5 5 M20 20l-5-5',
+  parallel: 'M7 20L13 4 M11 20L17 4',
+  perpendicular: 'M5 19h14 M12 19V5 M12 15h4v4',
+  tangent: 'M12 15m-5 0a5 5 0 1 0 10 0 5 5 0 1 0-10 0 M3 10h18',
+  equal: 'M5 9h14 M5 15h14',
+  concentric: 'M12 12m-8 0a8 8 0 1 0 16 0 8 8 0 1 0-16 0 M12 12m-3 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+  midpoint: 'M3 17h18 M12 17l-4-7h8z',
+  symmetric: 'M12 3v18 M4 8l4 4-4 4 M20 8l-4 4 4 4',
+  fix: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  collinear: 'M3 12h7 M14 12h7 M12 12h.01',
+};
+
+export type IconName = keyof typeof P | string;
+
+export function Icon({ name, size = 18, style, className }: { name: IconName; size?: number; style?: CSSProperties; className?: string }) {
+  const d = P[name] ?? P.info;
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" style={style} aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+export const FEATURE_ICONS: Record<string, IconName> = {
+  sketch: 'sketch',
+  extrude: 'extrude',
+  fillet: 'fillet',
+  chamfer: 'chamfer',
+  combine: 'combine',
+  plane: 'offsetPlane',
+};

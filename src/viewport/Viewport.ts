@@ -1,0 +1,1305 @@
+import {
+  AmbientLight,
+  Box3,
+  CanvasTexture,
+  DirectionalLight,
+  NeutralToneMapping,
+  PMREMGenerator,
+  Raycaster,
+  Scene,
+  Sphere,
+  SRGBColorSpace,
+  Vector3,
+  WebGLRenderer,
+} from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { frameToWorld, ORIGIN_FRAMES, worldToFrame, type Frame, type V2, type V3 } from '../core/math';
+import { evaluate, formatAngle, formatLength } from '../core/units';
+import type { ExtrudeFeature } from '../doc/types';
+import { matchProfile } from '../sketch/regions';
+import { isDimension } from '../sketch/types';
+import { consumeFitRequest, onRegen, setThumbnailProvider } from '../state/doc';
+import { editFeature, featurePick, pickPlaneFor, updateDraft } from '../state/feature';
+import { clearSelection, select, setHover } from '../state/model';
+import { arrangementOf } from '../state/regions';
+import {
+  sketchCommit,
+  sketchData,
+  sketchFrame,
+  setDimensionValue,
+  setSketchHover,
+  setSketchSelection,
+  setSketchTool,
+  toggleSketchSelection,
+} from '../state/sketch';
+import { getState, selKey, setHint, setState, store, toast, type AppState, type SelItem } from '../state/store';
+import { createSketchTool } from '../tools/sketch/select';
+import { DimensionTool, SelectTool } from '../tools/sketch/select';
+import type { SketchTool, SkPtr, ToolHost } from '../tools/sketch/base';
+import { dimensionGeometry, labelOffsetFor } from '../sketch/dimgeom';
+import { BodyLayer, THEMES, type Highlight } from './bodies';
+import { CameraController, quatFromDirection, quatFromDirUp, viewQuat, type ViewName } from './camera';
+import { Grid } from './grid';
+import { ArrowManipulators, type ArrowSpec } from './manipulator';
+import { SketchOverlay } from './overlay';
+import { GpuPicker, type PickTarget } from './picking';
+import { PlaneLayer, type PlaneDisplay } from './planes';
+import { dimText, overlayItems } from './sketchItems';
+import { SketchLayer, type PassiveSketchInput } from './sketchView';
+import { ViewCube } from './viewcube';
+
+type ContextHandler = (x: number, y: number, target: SelItem | null) => void;
+
+interface PressState {
+  x: number;
+  y: number;
+  button: number;
+  shift: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  moved: boolean;
+  nav: 'orbit' | 'pan' | null;
+  navArmed: 'orbit' | 'pan' | null;
+  pivot: Vector3 | null;
+  manip: string | null;
+  manipStart: number;
+}
+
+function toV3(v: V3) {
+  return new Vector3(v[0], v[1], v[2]);
+}
+
+export class Viewport {
+  readonly container: HTMLDivElement;
+  readonly canvas: HTMLCanvasElement;
+  private renderer: WebGLRenderer;
+  private scene = new Scene();
+  readonly cam = new CameraController();
+  private grid = new Grid();
+  private picker = new GpuPicker();
+  private bodies: BodyLayer;
+  private sketches: SketchLayer;
+  private planes: PlaneLayer;
+  private manip = new ArrowManipulators();
+  private overlay: SketchOverlay;
+  private viewCube: ViewCube;
+  private headlight = new DirectionalLight(0xffffff, 1.15);
+  private fill = new DirectionalLight(0xffffff, 0.35);
+  private raf = 0;
+  private dirty = true;
+  private flags = { bodies: true, passive: true, edit: true, highlights: true, planes: true, overlay: true, tools: true, theme: true };
+  private press: PressState | null = null;
+  private pendingHover: { x: number; y: number } | null = null;
+  private lastMouse: { x: number; y: number } | null = null;
+  private tool: SketchTool | null = null;
+  private toolId: string | null = null;
+  private sketchId: string | null = null;
+  private frameRef: Frame | null = null;
+  private gridMinor = 1;
+  private unsub: () => void;
+  private resizeObs: ResizeObserver;
+  private boxEl: HTMLDivElement;
+  private dimDrag: { id: string } | null = null;
+  private pendingEdit: string | null = null;
+  private ray = new Raycaster();
+  private disposed = false;
+  onContext: ContextHandler = () => {};
+
+  constructor(host: HTMLDivElement) {
+    this.container = host;
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'vp-canvas';
+    host.appendChild(this.canvas);
+    this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.toneMapping = NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    const pm = new PMREMGenerator(this.renderer);
+    this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.55;
+    pm.dispose();
+    this.scene.add(new AmbientLight(0xffffff, 0.15));
+    this.scene.add(this.headlight, this.headlight.target, this.fill, this.fill.target);
+    this.bodies = new BodyLayer(this.picker);
+    this.sketches = new SketchLayer(this.picker);
+    this.planes = new PlaneLayer(this.picker);
+    this.scene.add(this.grid.mesh, this.bodies.group, this.bodies.overlay, this.sketches.group, this.planes.group, this.manip.group);
+    this.picker.scene.add(this.bodies.pickGroup, this.sketches.pickGroup, this.planes.pickGroup);
+    this.overlay = new SketchOverlay(host, {
+      hover: (id) => {
+        if (id && id.startsWith('__')) return;
+        setSketchHover(id);
+      },
+      click: (id, add) => toggleSketchSelection(id, add),
+      editDim: (id) => this.editDimension(id),
+      dragDimStart: (id) => {
+        if (!id.startsWith('__')) this.dimDrag = { id };
+      },
+      hudCommit: (v, finish) => this.hudCommit(v, finish),
+      hudCancel: () => {
+        this.overlay.resetHudInputs();
+        this.canvas.focus();
+      },
+    });
+    this.boxEl = document.createElement('div');
+    this.boxEl.className = 'box-select';
+    host.appendChild(this.boxEl);
+    this.viewCube = new ViewCube(host, (dir) => {
+      this.cam.animateTo({ quat: quatFromDirection(dir) });
+      this.cam.fit(this.sceneBox(), { quat: quatFromDirection(dir) });
+    });
+    this.cam.onChange = () => this.requestRender();
+    this.bindEvents();
+    this.resizeObs = new ResizeObserver(() => this.resize());
+    this.resizeObs.observe(host);
+    this.resize();
+    this.unsub = store.subscribe((s, p) => this.onState(s, p));
+    onRegen(() => {
+      if (consumeFitRequest()) this.fitAll(false);
+    });
+    setThumbnailProvider(() => this.snapshot());
+    this.onState(getState(), { ...getState(), regen: null, doc: null } as AppState);
+    this.loop();
+  }
+
+  dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    this.unsub();
+    this.resizeObs.disconnect();
+    this.viewCube.dispose();
+    this.renderer.dispose();
+    this.picker.dispose();
+    this.canvas.remove();
+    this.overlay.root.remove();
+    this.boxEl.remove();
+  }
+
+  // ---------- state wiring ----------
+
+  private onState(s: AppState, p: AppState) {
+    if (s.prefs.theme !== p.prefs.theme) this.flags.theme = true;
+    if (s.prefs.showEdges !== p.prefs.showEdges) this.bodies.setShowEdges(s.prefs.showEdges);
+    if (s.prefs.projection !== p.prefs.projection) this.cam.setProjection(s.prefs.projection === 'orthographic');
+    if (s.regen?.bodies !== p.regen?.bodies) {
+      this.flags.bodies = true;
+      this.updateSceneRadius();
+    }
+    if (s.regen?.tools !== p.regen?.tools) this.flags.tools = true;
+    if (s.doc !== p.doc || s.regen?.sketches !== p.regen?.sketches || s.feature !== p.feature || s.mode !== p.mode || s.prefs !== p.prefs || s.hover !== p.hover || s.selection !== p.selection) {
+      this.flags.passive = true;
+      this.flags.planes = true;
+    }
+    if (s.selection !== p.selection || s.hover !== p.hover || s.feature !== p.feature || s.regen !== p.regen) this.flags.highlights = true;
+    if (s.sketch !== p.sketch || s.doc !== p.doc || s.prefs !== p.prefs || s.regen?.sketches !== p.regen?.sketches) {
+      this.flags.edit = true;
+      this.flags.overlay = true;
+    }
+    // sketch session changes
+    const sid = s.sketch?.id ?? null;
+    if (sid !== this.sketchId) this.enterSketchMode(sid);
+    const tid = s.sketch?.tool ?? null;
+    if (tid !== this.toolId) {
+      this.toolId = tid;
+      this.tool = s.sketch && tid ? createSketchTool(s.sketch.tool, this.toolHost()) : null;
+      // a tool picked from the keyboard immediately knows where the cursor is
+      const m = this.lastMouse;
+      if (this.tool && m) {
+        const p = this.skPtr(m.x, m.y, new MouseEvent('pointermove'));
+        if (p) this.tool.move(p);
+      }
+      this.flags.edit = true;
+      this.updateHint();
+    }
+    if (s.feature !== p.feature) {
+      this.syncManipulators();
+      if (s.feature && !p.feature && s.feature.draft.type === 'extrude') this.ensureOblique();
+    }
+    this.requestRender();
+  }
+
+  private enterSketchMode(id: string | null) {
+    this.sketchId = id;
+    this.overlay.clear();
+    if (!id) {
+      this.frameRef = null;
+      this.grid.setFrame(null);
+      this.requestRender();
+      return;
+    }
+    const f = sketchFrame(id);
+    this.frameRef = f;
+    this.grid.setFrame(f);
+    if (f && getState().prefs.lookAtSketch) this.lookAt(f);
+  }
+
+  /** Camera looks straight at a sketch plane. */
+  lookAt(f: Frame) {
+    const q = quatFromDirUp(toV3(f.n), toV3(f.y));
+    // keep the projection of the current target on the plane
+    const t = this.cam.target.clone();
+    const o = toV3(f.o),
+      n = toV3(f.n);
+    t.addScaledVector(n, -t.clone().sub(o).dot(n));
+    const data = sketchData();
+    let target = t;
+    let distance = this.cam.distance;
+    if (data) {
+      const pts = Object.values(data.entities).filter((e) => e.type === 'point' && !e.hidden && e.id !== 'o') as { x: number; y: number }[];
+      if (pts.length > 1) {
+        const box = new Box3();
+        for (const p of pts) box.expandByPoint(toV3(frameToWorld(f, [p.x, p.y])));
+        const c = box.getCenter(new Vector3());
+        target = c;
+        distance = Math.max(this.cam.fitDistance(box.getBoundingSphere(new Sphere())) * 1.4, 20);
+      }
+    }
+    this.cam.animateTo({ quat: q, target, distance }, 380);
+  }
+
+  private toolHost(): ToolHost {
+    return {
+      data: () => sketchData()!,
+      commit: (label, recipe, opts) => sketchCommit(label, recipe, opts),
+      gridStep: () => (getState().prefs.snapGrid ? this.gridMinor : null),
+      autoConstrain: () => getState().prefs.autoConstrain,
+      units: () => getState().doc?.units ?? 'mm',
+      frame: () => this.frameRef ?? ORIGIN_FRAMES.XY,
+      selection: () => getState().sketch?.selection ?? [],
+      setSelection: (ids) => setSketchSelection(ids),
+      done: () => setSketchTool('select'),
+      redraw: () => {
+        this.flags.edit = true;
+        this.requestRender();
+      },
+      toast: (t, k) => toast(t, k ?? 'info'),
+      hint: (t) => setHint(t),
+      toScreen: (p) => {
+        const s = this.cam.project(toV3(frameToWorld(this.frameRef ?? ORIGIN_FRAMES.XY, p)));
+        return [s.x, s.y];
+      },
+      pick3d: (scr) => this.pickAt(scr[0], scr[1], (t) => t.kind === 'edge' || t.kind === 'face' || t.kind === 'vertex'),
+      editDimension: (id) => {
+        this.pendingEdit = id;
+        this.requestRender();
+      },
+    };
+  }
+
+  // ---------- rendering ----------
+
+  requestRender() {
+    this.dirty = true;
+  }
+
+  private loop = () => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.loop);
+    const anim = this.cam.tick();
+    if (this.pendingHover) {
+      const h = this.pendingHover;
+      this.pendingHover = null;
+      this.hoverAt(h.x, h.y);
+    }
+    if (anim || this.dirty || Object.values(this.flags).some(Boolean)) {
+      this.dirty = false;
+      this.syncAll();
+      this.render();
+    }
+  };
+
+  private updateSceneRadius() {
+    const b = this.sceneBox();
+    this.cam.sceneRadius = b ? Math.max(b.getBoundingSphere(new Sphere()).radius, 10) : 100;
+  }
+
+  sceneBox(): Box3 | null {
+    const s = getState();
+    const box = new Box3();
+    for (const b of s.regen?.bodies ?? []) {
+      if (b.hidden) continue;
+      box.expandByPoint(toV3(b.bbox[0]));
+      box.expandByPoint(toV3(b.bbox[1]));
+    }
+    for (const f of s.doc?.features ?? []) {
+      if (f.type !== 'sketch' || !f.visible) continue;
+      const fr = s.regen?.sketches[f.id]?.frame;
+      if (!fr) continue;
+      for (const e of Object.values(f.data.entities)) if (e.type === 'point' && !e.hidden && !e.ref) box.expandByPoint(toV3(frameToWorld(fr, [e.x, e.y])));
+    }
+    return box.isEmpty() ? null : box;
+  }
+
+  private applyTheme() {
+    const dark = getState().prefs.theme === 'dark';
+    const c = document.createElement('canvas');
+    c.width = 2;
+    c.height = 256;
+    const g = c.getContext('2d')!;
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    if (dark) {
+      grad.addColorStop(0, '#30343b');
+      grad.addColorStop(1, '#1b1d21');
+    } else {
+      grad.addColorStop(0, '#f6f7f9');
+      grad.addColorStop(1, '#d9dee5');
+    }
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 2, 256);
+    const tex = new CanvasTexture(c);
+    tex.colorSpace = SRGBColorSpace;
+    (this.scene.background as CanvasTexture | null)?.dispose?.();
+    this.scene.background = tex;
+    this.grid.setTheme(dark);
+    this.bodies.setTheme(THEMES[dark ? 'dark' : 'light']);
+    this.sketches.setTheme(dark);
+    this.viewCube.setTheme(dark);
+    this.headlight.intensity = dark ? 1.15 : 1.05;
+  }
+
+  private syncAll() {
+    const s = getState();
+    const f = this.flags;
+    if (f.theme) {
+      this.applyTheme();
+      f.theme = false;
+      f.bodies = f.passive = f.edit = f.highlights = f.planes = true;
+    }
+    if (f.bodies || f.passive || f.planes) {
+      this.picker.registry.reset();
+      if (f.bodies) this.bodies.sync(s.regen?.bodies ?? []);
+      this.bodies.registerPicks();
+      this.sketches.syncPassive(this.passiveInputs());
+      this.planes.sync(this.planeInputs(), { visible: !!s.doc?.originVisible && s.mode.kind !== 'sketch', length: Math.min(200, Math.max(20, this.cam.sceneRadius * 0.5)) }, Math.min(400, Math.max(30, this.cam.sceneRadius * 0.9)));
+      f.bodies = f.passive = f.planes = false;
+      f.highlights = true;
+    }
+    if (f.tools) {
+      this.bodies.setToolPreviews(s.feature ? (s.regen?.tools ?? []) : []);
+      f.tools = false;
+    }
+    if (f.highlights) {
+      this.bodies.setHighlights(this.highlights());
+      f.highlights = false;
+    }
+    if (f.edit) {
+      this.syncEdit();
+      f.edit = false;
+      f.overlay = true;
+    }
+    if (f.overlay) {
+      this.syncOverlay();
+      f.overlay = false;
+    }
+    if (this.pendingEdit) {
+      const id = this.pendingEdit;
+      this.pendingEdit = null;
+      requestAnimationFrame(() => this.editDimension(id));
+    }
+  }
+
+  private passiveInputs(): PassiveSketchInput[] {
+    const s = getState();
+    if (!s.doc || !s.regen) return [];
+    const out: PassiveSketchInput[] = [];
+    const draft = s.feature?.draft;
+    const draftSketches = new Set<string>(draft?.type === 'extrude' ? draft.profiles.map((p) => p.sketch) : []);
+    const extruding = draft?.type === 'extrude';
+    for (const f of s.doc.features) {
+      if (f.type !== 'sketch') continue;
+      if (s.sketch?.id === f.id) continue;
+      const st = s.regen.status[f.id];
+      if (!st || st.state === 'inactive' || st.state === 'suppressed') continue;
+      if (!f.visible && !draftSketches.has(f.id)) continue;
+      const fr = s.regen.sketches[f.id]?.frame;
+      if (!fr) continue;
+      const arr = arrangementOf(f.data);
+      const regionStyle = new Map<number, 'hover' | 'select' | 'input'>();
+      if (draft?.type === 'extrude') {
+        for (const pr of draft.profiles) {
+          if (pr.sketch !== f.id) continue;
+          const r = matchProfile(arr.regions, pr);
+          if (r) regionStyle.set(r.index, 'input');
+        }
+      }
+      for (const it of s.selection) if (it.kind === 'profile' && it.sketch === f.id) regionStyle.set(it.region, 'select');
+      if (s.hover?.kind === 'profile' && s.hover.sketch === f.id && !regionStyle.has(s.hover.region)) regionStyle.set(s.hover.region, 'hover');
+      const pickable = s.mode.kind === 'model' || extruding;
+      out.push({
+        id: f.id,
+        frame: fr,
+        data: f.data,
+        regions: arr.regions,
+        regionStyle,
+        selected: s.selection.some((x) => x.kind === 'sketch' && x.sketch === f.id),
+        hovered: s.hover?.kind === 'sketch' && s.hover.sketch === f.id,
+        showProfiles: s.prefs.showProfiles && (pickable || regionStyle.size > 0),
+        pickable,
+      });
+    }
+    return out;
+  }
+
+  private planeInputs(): PlaneDisplay[] {
+    const s = getState();
+    const out: PlaneDisplay[] = [];
+    const picking = s.mode.kind === 'pickPlane' || (s.feature?.draft.type === 'plane' && s.feature.input === 'ref');
+    const style = (id: string): PlaneDisplay['style'] => (s.hover?.kind === 'plane' && s.hover.plane === id ? 'hover' : s.selection.some((x) => x.kind === 'plane' && x.plane === id) ? 'select' : 'normal');
+    if (picking) for (const k of ['XY', 'XZ', 'YZ'] as const) out.push({ id: k, frame: ORIGIN_FRAMES[k], label: k, style: style(k), pickable: true });
+    // construction planes are drawn over the model
+    const box = this.sceneBox();
+    const centerOn = (fr: Frame): [number, number] => {
+      if (!box) return [0, 0];
+      const c = box.getCenter(new Vector3());
+      return worldToFrame(fr, [c.x, c.y, c.z]);
+    };
+    for (const f of s.doc?.features ?? []) {
+      if (f.type !== 'plane') continue;
+      const fr = s.regen?.planes[f.id];
+      const st = s.regen?.status[f.id];
+      if (!fr || !st || st.state === 'inactive' || st.state === 'suppressed') continue;
+      if (!f.visible && !picking) continue;
+      out.push({ id: f.id, frame: fr, label: f.name, style: style(f.id), pickable: s.mode.kind !== 'sketch', center: centerOn(fr) });
+    }
+    if (s.feature?.draft.type === 'plane') {
+      const fr = s.regen?.planes[s.feature.draft.id];
+      if (fr) out.push({ id: s.feature.draft.id, frame: fr, label: 'preview', style: 'select', pickable: false, center: centerOn(fr) });
+    }
+    return out;
+  }
+
+  private highlights(): Highlight[] {
+    const s = getState();
+    const out: Highlight[] = [];
+    const add = (it: SelItem, style: Highlight['style']) => {
+      if (it.kind === 'face' || it.kind === 'edge' || it.kind === 'vertex') out.push({ kind: it.kind, body: it.body, index: it.index, style });
+      else if (it.kind === 'body') out.push({ kind: 'body', body: it.body, style });
+    };
+    for (const it of s.selection) add(it, 'select');
+    const d = s.feature?.draft;
+    if (d && (d.type === 'fillet' || d.type === 'chamfer')) {
+      for (const ref of d.edges) {
+        const name = [...ref.faces].sort().join('|');
+        let best: { body: string; index: number } | null = null,
+          bd = Infinity;
+        for (const b of s.regen?.bodies ?? []) {
+          b.mesh.edges.forEach((e, i) => {
+            if (e.name !== name) return;
+            const dd = Math.hypot(e.mid[0] - ref.mid[0], e.mid[1] - ref.mid[1], e.mid[2] - ref.mid[2]);
+            if (dd < bd) {
+              bd = dd;
+              best = { body: b.id, index: i };
+            }
+          });
+        }
+        if (best) out.push({ kind: 'edge', body: (best as { body: string }).body, index: (best as { index: number }).index, style: 'input' });
+      }
+    }
+    if (d && d.type === 'combine') {
+      if (d.target) out.push({ kind: 'body', body: d.target, style: 'select' });
+      for (const t of d.tools) out.push({ kind: 'body', body: t, style: 'input' });
+    }
+    if (d && d.type === 'extrude' && d.targets) for (const t of d.targets) out.push({ kind: 'body', body: t, style: 'input' });
+    if (s.hover && !s.selection.some((x) => selKey(x) === selKey(s.hover!))) add(s.hover, 'hover');
+    return out;
+  }
+
+  private syncEdit() {
+    const s = getState();
+    if (!s.sketch || !this.frameRef) {
+      this.sketches.syncEdit(null);
+      return;
+    }
+    const frameNow = s.regen?.sketches[s.sketch.id]?.frame;
+    if (frameNow && frameNow !== this.frameRef) {
+      this.frameRef = frameNow;
+      this.grid.setFrame(frameNow);
+    }
+    const data = sketchData();
+    if (!data) return;
+    const wpp = this.cam.worldPerPixel(toV3(this.frameRef.o));
+    const an = s.sketch.analysis;
+    this.sketches.syncEdit({
+      id: s.sketch.id,
+      frame: this.frameRef,
+      data,
+      status: an?.entityStatus ?? {},
+      failed: new Set(an?.failed ?? []),
+      selection: new Set(s.sketch.selection),
+      hover: s.sketch.hover,
+      regions: s.prefs.showProfiles ? arrangementOf(data).regions : [],
+      showProfiles: s.prefs.showProfiles,
+      showDimensions: s.prefs.showDimensions,
+      preview: this.tool?.preview() ?? null,
+      wpp,
+      viewExtent: Math.max(this.cam.distance * 4, this.cam.sceneRadius * 4),
+    });
+    // box selection rectangle
+    const st = this.tool instanceof SelectTool ? this.tool.box : null;
+    if (st) {
+      this.boxEl.style.display = 'block';
+      this.boxEl.style.left = `${Math.min(st.x0, st.x1)}px`;
+      this.boxEl.style.top = `${Math.min(st.y0, st.y1)}px`;
+      this.boxEl.style.width = `${Math.abs(st.x1 - st.x0)}px`;
+      this.boxEl.style.height = `${Math.abs(st.y1 - st.y0)}px`;
+      this.boxEl.classList.toggle('crossing', st.crossing);
+    } else this.boxEl.style.display = 'none';
+  }
+
+  private syncOverlay() {
+    const s = getState();
+    if (!s.sketch || !this.frameRef) {
+      this.overlay.setItems([], [], (p) => this.cam.project(toV3(p)));
+      this.overlay.setHud(this.featureHudSpec());
+      return;
+    }
+    const data = sketchData();
+    if (!data) return;
+    const wpp = this.cam.worldPerPixel(toV3(this.frameRef.o));
+    const items = overlayItems(data, this.frameRef, wpp, s.doc?.units ?? 'mm', {
+      selection: new Set(s.sketch.selection),
+      hover: s.sketch.hover,
+      failed: new Set(s.sketch.analysis?.failed ?? []),
+      showDims: s.prefs.showDimensions,
+      showConstraints: s.prefs.showConstraints,
+    });
+    if (this.tool instanceof DimensionTool) {
+      const gh = this.tool.ghost();
+      if (gh) items.dims.push({ id: '__ghost', pos: frameToWorld(this.frameRef, gh.pos), text: dimText(gh.type, gh.value, s.doc?.units ?? 'mm'), driven: false, state: 'hover' });
+    }
+    this.overlay.setItems(items.dims, items.glyphs, (p) => this.cam.project(toV3(p)));
+    const hud = this.tool?.hud();
+    const m = this.lastMouse;
+    this.overlay.setHud(hud && m ? { fields: hud, x: m.x, y: m.y } : null);
+  }
+
+  private render() {
+    const r = this.renderer;
+    const cam = this.cam.camera;
+    const w = this.cam.width,
+      h = this.cam.height;
+    this.bodies.setResolution(w, h);
+    this.sketches.setResolution(w, h);
+    this.planes.setResolution(w, h);
+    const { minor } = this.grid.update(this.cam);
+    this.gridMinor = minor;
+    this.grid.mesh.visible = getState().prefs.showGrid;
+    // headlight follows the camera
+    const dir = this.cam.viewDir();
+    const up = new Vector3(0, 1, 0).applyQuaternion(this.cam.quat);
+    const right = new Vector3(1, 0, 0).applyQuaternion(this.cam.quat);
+    this.headlight.position.copy(cam.position).addScaledVector(up, this.cam.distance * 0.6).addScaledVector(right, -this.cam.distance * 0.3);
+    this.headlight.target.position.copy(this.cam.target);
+    this.fill.position.copy(this.cam.target).addScaledVector(dir.clone().negate(), this.cam.distance).addScaledVector(up, -this.cam.distance);
+    this.fill.target.position.copy(this.cam.target);
+    this.manip.update(this.cam);
+    r.render(this.scene, cam);
+    this.overlay.updatePositions((p) => this.cam.project(toV3(p)));
+    this.viewCube.sync(this.cam.quat);
+    this.updateAnchor();
+    if (this.featureHudVisible()) this.overlay.setHud(this.featureHudSpec());
+  }
+
+  private resize() {
+    const rect = this.container.getBoundingClientRect();
+    const w = Math.max(1, Math.floor(rect.width)),
+      h = Math.max(1, Math.floor(rect.height));
+    this.renderer.setSize(w, h, false);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    this.cam.setSize(w, h);
+    this.requestRender();
+  }
+
+  snapshot(): string | undefined {
+    try {
+      this.render();
+      const src = this.canvas;
+      const c = document.createElement('canvas');
+      c.width = 320;
+      c.height = 200;
+      const g = c.getContext('2d')!;
+      const ar = src.width / src.height;
+      let sw = src.width,
+        sh = src.height;
+      if (ar > 1.6) sw = sh * 1.6;
+      else sh = sw / 1.6;
+      g.drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, 320, 200);
+      return c.toDataURL('image/jpeg', 0.75);
+    } catch {
+      return undefined;
+    }
+  }
+
+  // ---------- picking ----------
+
+  private allowedFor(s: AppState): ((t: PickTarget) => boolean) | null {
+    const bodyHidden = (id: string) => !!s.regen?.bodies.find((b) => b.id === id)?.hidden;
+    const visibleBody = (t: PickTarget) => !('body' in t) || !bodyHidden((t as { body: string }).body);
+    if (s.mode.kind === 'sketch') return null;
+    if (s.mode.kind === 'pickPlane') return (t) => t.kind === 'plane' || (t.kind === 'face' && this.isPlanarFace(t.body, t.index));
+    if (s.feature) {
+      const d = s.feature.draft;
+      const inp = s.feature.input;
+      switch (d.type) {
+        case 'extrude':
+          if (inp === 'targets') return (t) => t.kind === 'face' && visibleBody(t);
+          return (t) => t.kind === 'profile';
+        case 'fillet':
+        case 'chamfer':
+          return (t) => (t.kind === 'edge' || t.kind === 'face') && visibleBody(t);
+        case 'combine':
+          return (t) => t.kind === 'face' && visibleBody(t);
+        case 'plane':
+          return (t) => t.kind === 'plane' || (t.kind === 'face' && this.isPlanarFace(t.body, t.index));
+      }
+      return () => false;
+    }
+    return (t) => t.kind !== 'vertex' && visibleBody(t);
+  }
+
+  private isPlanarFace(body: string, index: number) {
+    return getState().regen?.bodies.find((b) => b.id === body)?.mesh.faces[index]?.type === 'plane';
+  }
+
+  private toSel(t: PickTarget, x: number, y: number): SelItem | null {
+    const s = getState();
+    switch (t.kind) {
+      case 'face': {
+        const b = s.regen?.bodies.find((q) => q.id === t.body);
+        const f = b?.mesh.faces[t.index];
+        if (!f) return null;
+        return { kind: 'face', body: t.body, index: t.index, name: f.name, point: this.surfacePoint(t.body, x, y) ?? f.center };
+      }
+      case 'edge': {
+        const b = s.regen?.bodies.find((q) => q.id === t.body);
+        const e = b?.mesh.edges[t.index];
+        if (!e) return null;
+        return { kind: 'edge', body: t.body, index: t.index, name: e.name, point: e.mid };
+      }
+      case 'vertex': {
+        const b = s.regen?.bodies.find((q) => q.id === t.body);
+        const v = b?.mesh.vertices[t.index];
+        return v ? { kind: 'vertex', body: t.body, index: t.index, point: v.pos } : null;
+      }
+      case 'profile': {
+        const fr = s.regen?.sketches[t.sketch]?.frame;
+        const pt: V2 = fr ? this.planePoint(fr, x, y) ?? [0, 0] : [0, 0];
+        return { kind: 'profile', sketch: t.sketch, region: t.region, point: pt };
+      }
+      case 'sketch':
+        return { kind: 'sketch', sketch: t.sketch };
+      case 'plane':
+        return { kind: 'plane', plane: t.plane };
+    }
+  }
+
+  private surfacePoint(body: string, x: number, y: number): V3 | null {
+    const meshes = this.bodies.meshes();
+    const { o, d } = this.cam.ray(x, y);
+    this.ray.set(o, d);
+    const hit = this.ray.intersectObjects(meshes, false)[0];
+    void body;
+    return hit ? [hit.point.x, hit.point.y, hit.point.z] : null;
+  }
+
+  private planePoint(f: Frame, x: number, y: number): V2 | null {
+    const { o, d } = this.cam.ray(x, y);
+    const n = toV3(f.n);
+    const den = n.dot(d);
+    if (Math.abs(den) < 1e-12) return null;
+    const t = toV3(f.o).sub(o).dot(n) / den;
+    const P = o.addScaledVector(d, t);
+    return worldToFrame(f, [P.x, P.y, P.z]);
+  }
+
+  pickAt(x: number, y: number, allowed: (t: PickTarget) => boolean): SelItem | null {
+    this.syncAll();
+    const hit = this.picker.pick(this.renderer, this.cam, x, y, allowed);
+    return hit ? this.toSel(hit.target, x, y) : null;
+  }
+
+  private hoverAt(x: number, y: number) {
+    const s = getState();
+    if (s.mode.kind === 'sketch') {
+      if (this.tool?.wants3d) {
+        const it = this.pickAt(x, y, (t) => t.kind === 'edge' || t.kind === 'face' || t.kind === 'vertex');
+        setHover(it);
+      } else if (s.hover) setHover(null);
+      return;
+    }
+    const allowed = this.allowedFor(s);
+    if (!allowed) return;
+    const hit = this.picker.pick(this.renderer, this.cam, x, y, allowed);
+    let item = hit ? this.toSel(hit.target, x, y) : null;
+    // combine / extrude-target inputs pick whole bodies
+    if (item?.kind === 'face' && s.feature && (s.feature.draft.type === 'combine' || s.feature.input === 'targets')) item = { kind: 'body', body: item.body };
+    setHover(item);
+    this.canvas.style.cursor = item ? 'pointer' : 'default';
+  }
+
+  // ---------- manipulators ----------
+
+  private syncManipulators() {
+    const s = getState();
+    const d = s.feature?.draft;
+    const specs: ArrowSpec[] = [];
+    if (d?.type === 'extrude' && d.extent === 'distance' && d.profiles.length) {
+      const pr = d.profiles[0];
+      const f = s.doc?.features.find((x) => x.id === pr.sketch);
+      const fr = s.regen?.sketches[pr.sketch]?.frame;
+      if (f?.type === 'sketch' && fr) {
+        const r = matchProfile(arrangementOf(f.data).regions, pr);
+        if (r) {
+          const base = toV3(frameToWorld(fr, r.pt));
+          const n = toV3(fr.n);
+          if (d.side === 'one') specs.push({ id: 'd1', base, dir: n, value: d.distance });
+          else if (d.side === 'symmetric') specs.push({ id: 'sym', base, dir: n, value: Math.abs(d.distance) / 2 });
+          else {
+            specs.push({ id: 'd1', base, dir: n, value: d.distance });
+            specs.push({ id: 'd2', base, dir: n.clone().negate(), value: d.distance2 });
+          }
+        }
+      }
+    }
+    this.manip.setArrows(specs);
+    this.flags.overlay = true;
+    this.requestRender();
+  }
+
+  private featureHudVisible() {
+    const d = getState().feature?.draft;
+    return !!d && !getState().sketch;
+  }
+
+  private featureHudSpec() {
+    const s = getState();
+    const d = s.feature?.draft;
+    if (!d || s.sketch) return null;
+    const units = s.doc?.units ?? 'mm';
+    let anchor: Vector3 | null = null;
+    let field: { key: string; label: string; value: string } | null = null;
+    if (d.type === 'extrude' && d.extent === 'distance') {
+      const a = this.manip.specs[0];
+      if (a) {
+        anchor = a.base.clone().addScaledVector(a.dir, a.value);
+        field = { key: 'distance', label: d.side === 'symmetric' ? 'Total' : 'Distance', value: formatLength(d.side === 'symmetric' ? Math.abs(d.distance) : d.distance, units, false) };
+      }
+    } else if ((d.type === 'fillet' || d.type === 'chamfer') && d.edges.length) {
+      anchor = toV3(d.edges[0].mid);
+      field = d.type === 'fillet' ? { key: 'radius', label: 'Radius', value: formatLength(d.radius, units, false) } : { key: 'distance', label: 'Distance', value: formatLength(d.distance, units, false) };
+    } else if (d.type === 'plane') {
+      const fr = s.regen?.planes[d.id];
+      if (fr) {
+        anchor = toV3(fr.o);
+        field = { key: 'offset', label: 'Offset', value: formatLength(d.offset, units, false) };
+      }
+    }
+    if (!anchor || !field) return null;
+    const p = this.cam.project(anchor);
+    return { fields: [{ ...field, locked: false }], x: p.x, y: p.y };
+  }
+
+  private hudCommit(v: Record<string, string>, finish: boolean) {
+    const s = getState();
+    if (s.sketch) {
+      this.tool?.applyHud(v, finish);
+      this.flags.edit = true;
+      this.requestRender();
+      if (finish) this.canvas.focus();
+      return;
+    }
+    const d = s.feature?.draft;
+    if (!d) return;
+    const units = s.doc?.units ?? 'mm';
+    const key = Object.keys(v)[0];
+    if (!key) return;
+    const r = evaluate(v[key], 'length', units);
+    if (!r.ok) {
+      toast(r.error ?? 'Invalid value', 'warn');
+      return;
+    }
+    updateDraft((x) => {
+      const xx = x as unknown as Record<string, number>;
+      if (key === 'distance' && x.type === 'extrude') {
+        xx.distance = r.value;
+      } else xx[key] = Math.abs(r.value);
+    });
+    if (finish) this.canvas.focus();
+  }
+
+  // ---------- dimensions ----------
+
+  editDimension(id: string) {
+    const data = sketchData();
+    const c = data?.constraints[id];
+    if (!data || !c || !isDimension(c)) return;
+    if (c.driving === false) {
+      toast('This is a driven dimension. Use the context menu to make it driving.', 'info');
+      return;
+    }
+    const units = getState().doc?.units ?? 'mm';
+    const kind = c.type === 'angle' ? 'angle' : 'length';
+    const init = c.expr ?? (kind === 'angle' ? formatAngle(Math.abs(c.value ?? 0), false) : formatLength(Math.abs(c.value ?? 0), units, false));
+    this.flags.overlay = true;
+    this.syncAll();
+    this.overlay.openEditor(
+      id,
+      init,
+      (text) => {
+        const r = evaluate(text, kind, units);
+        if (!r.ok) {
+          toast(r.error ?? 'Invalid value', 'warn');
+          return false;
+        }
+        const numeric = /^\s*[-+]?[0-9.]+\s*$/.test(text);
+        return setDimensionValue(id, Math.abs(r.value), numeric ? undefined : text);
+      },
+      () => this.canvas.focus(),
+    );
+  }
+
+  // ---------- input ----------
+
+  private local(ev: MouseEvent) {
+    const r = this.canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
+  private skPtr(x: number, y: number, ev: MouseEvent): SkPtr | null {
+    const f = this.frameRef;
+    if (!f) return null;
+    const { o, d } = this.cam.ray(x, y);
+    const n = toV3(f.n);
+    const den = n.dot(d);
+    if (Math.abs(den) < 1e-9) return null;
+    const t = toV3(f.o).sub(o).dot(n) / den;
+    const P = o.addScaledVector(d, t);
+    return {
+      raw: worldToFrame(f, [P.x, P.y, P.z]),
+      screen: [x, y],
+      wpp: this.cam.worldPerPixel(P),
+      shift: ev.shiftKey,
+      ctrl: ev.ctrlKey || ev.metaKey,
+      alt: ev.altKey,
+      button: ev.button,
+    };
+  }
+
+  private navFor(ev: PointerEvent): { now: 'orbit' | 'pan' | null; armed: 'orbit' | 'pan' | null } {
+    const style = getState().prefs.navigation;
+    const b = ev.button,
+      sh = ev.shiftKey,
+      ct = ev.ctrlKey || ev.metaKey;
+    if (style === 'fusion') {
+      if (b === 1) return { now: sh ? 'orbit' : 'pan', armed: null };
+      return { now: null, armed: null };
+    }
+    if (style === 'solidworks') {
+      if (b === 1) return { now: ct ? 'pan' : 'orbit', armed: null };
+      return { now: null, armed: null };
+    }
+    if (b === 1) return { now: sh ? 'orbit' : 'pan', armed: null };
+    if (b === 2) return { now: null, armed: sh ? 'pan' : 'orbit' };
+    if (b === 0 && getState().mode.kind !== 'sketch') return { now: null, armed: sh ? 'pan' : 'orbit' };
+    return { now: null, armed: null };
+  }
+
+  private orbitPivot(x: number, y: number): Vector3 | null {
+    const { o, d } = this.cam.ray(x, y);
+    this.ray.set(o, d);
+    const hit = this.ray.intersectObjects(this.bodies.meshes(), false)[0];
+    return hit ? hit.point.clone() : null;
+  }
+
+  private bindEvents() {
+    const c = this.canvas;
+    c.tabIndex = 0;
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('pointerdown', (ev) => this.onDown(ev));
+    c.addEventListener('pointermove', (ev) => this.onMove(ev));
+    c.addEventListener('pointerup', (ev) => this.onUp(ev));
+    c.addEventListener('pointerleave', () => {
+      if (!this.press) {
+        setHover(null);
+        if (getState().sketch) setSketchHover(null);
+      }
+    });
+    c.addEventListener('dblclick', (ev) => this.onDbl(ev));
+    c.addEventListener(
+      'wheel',
+      (ev) => {
+        ev.preventDefault();
+        const { x, y } = this.local(ev);
+        let dy = ev.deltaY;
+        if (ev.deltaMode === 1) dy *= 16;
+        else if (ev.deltaMode === 2) dy *= 120;
+        const factor = Math.exp(Math.max(-0.6, Math.min(0.6, dy * 0.0016)));
+        const hit = this.orbitPivot(x, y);
+        let anchor = hit;
+        if (!anchor && this.frameRef) {
+          const p = this.planePoint(this.frameRef, x, y);
+          if (p) anchor = toV3(frameToWorld(this.frameRef, p));
+        }
+        this.cam.zoom(factor, anchor ?? this.cam.pointOnViewPlane(x, y));
+        this.flags.edit = true;
+        this.flags.overlay = true;
+      },
+      { passive: false },
+    );
+  }
+
+  private onDown(ev: PointerEvent) {
+    this.canvas.focus({ preventScroll: true });
+    this.canvas.setPointerCapture(ev.pointerId);
+    const { x, y } = this.local(ev);
+    const nav = this.navFor(ev);
+    const s = getState();
+    this.press = { x, y, button: ev.button, shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey, alt: ev.altKey, moved: false, nav: nav.now, navArmed: nav.armed, pivot: null, manip: null, manipStart: 0 };
+    if (nav.now || nav.armed) this.press.pivot = nav.now === 'orbit' || nav.armed === 'orbit' ? this.orbitPivot(x, y) : null;
+    if (nav.now) return;
+    if (ev.button === 0) {
+      if (s.feature) {
+        const { o, d } = this.cam.ray(x, y);
+        this.ray.set(o, d);
+        const id = this.manip.hit(this.ray);
+        if (id) {
+          this.press.manip = id;
+          this.press.navArmed = null;
+          const spec = this.manip.specs.find((a) => a.id === id)!;
+          this.press.manipStart = ArrowManipulators.axisParam(spec, o, d) ?? spec.value;
+          return;
+        }
+      }
+      if (s.sketch && this.tool) {
+        const p = this.skPtr(x, y, ev);
+        if (p) this.tool.down(p);
+        this.flags.edit = true;
+      }
+    }
+  }
+
+  private onMove(ev: PointerEvent) {
+    const { x, y } = this.local(ev);
+    const pr = this.press;
+    const s = getState();
+    this.lastMouse = { x, y };
+    if (this.dimDrag && s.sketch && this.frameRef) {
+      const p = this.skPtr(x, y, ev);
+      const data = sketchData();
+      const c = data?.constraints[this.dimDrag.id];
+      if (p && data && c) {
+        const wpp = this.cam.worldPerPixel(toV3(this.frameRef.o));
+        const g = dimensionGeometry(data, { ...c, label: [0, 0] }, wpp);
+        if (g) {
+          const off = labelOffsetFor(g, p.raw);
+          const id = this.dimDrag.id;
+          sketchCommit('Move dimension', (sk) => {
+            sk.constraints[id].label = off;
+          }, { merge: 'dimlabel:' + id });
+        }
+      }
+      return;
+    }
+    if (pr) {
+      const dx = ev.movementX,
+        dy = ev.movementY;
+      if (!pr.moved && Math.hypot(x - pr.x, y - pr.y) > 4) {
+        pr.moved = true;
+        if (pr.navArmed && !(s.sketch && pr.button === 0)) pr.nav = pr.navArmed;
+      }
+      if (pr.nav === 'orbit') {
+        this.cam.orbit(dx, dy, pr.pivot ?? undefined);
+        this.flags.edit = this.flags.overlay = true;
+        return;
+      }
+      if (pr.nav === 'pan') {
+        this.cam.pan(dx, dy, pr.pivot ?? undefined);
+        this.flags.overlay = true;
+        return;
+      }
+      if (pr.manip) {
+        const spec = this.manip.specs.find((a) => a.id === pr.manip);
+        if (spec) {
+          const { o, d } = this.cam.ray(x, y);
+          const t = ArrowManipulators.axisParam(spec, o, d);
+          if (t !== null) this.dragManip(spec.id, t, ev.shiftKey);
+        }
+        return;
+      }
+    }
+    if (s.sketch && this.tool) {
+      const p = this.skPtr(x, y, ev);
+      if (p) {
+        this.tool.move(p);
+        this.flags.edit = true;
+        this.updateHint();
+      }
+      if (this.tool.wants3d) this.pendingHover = { x, y };
+      return;
+    }
+    if (s.feature && !pr) {
+      const { o, d } = this.cam.ray(x, y);
+      this.ray.set(o, d);
+      if (this.manip.setHover(this.manip.hit(this.ray))) this.requestRender();
+    }
+    if (!pr) this.pendingHover = { x, y };
+  }
+
+  private dragManip(id: string, t: number, fine: boolean) {
+    const wpp = this.cam.worldPerPixel(this.cam.target);
+    const step = fine ? 0 : Math.pow(10, Math.floor(Math.log10(Math.max(wpp * 6, 1e-6))));
+    const snapv = (v: number) => (step ? Math.round(v / step) * step : v);
+    updateDraft((x) => {
+      if (x.type !== 'extrude') return;
+      const e = x as ExtrudeFeature;
+      if (id === 'd1') {
+        let v = snapv(t);
+        if (Math.abs(v) < step) v = v < 0 ? -step : step;
+        e.distance = v;
+      } else if (id === 'd2') e.distance2 = Math.max(0, snapv(t));
+      else if (id === 'sym') e.distance = Math.max(step || 1e-3, snapv(Math.abs(t) * 2));
+    });
+  }
+
+  private onUp(ev: PointerEvent) {
+    const { x, y } = this.local(ev);
+    const pr = this.press;
+    this.press = null;
+    try {
+      this.canvas.releasePointerCapture(ev.pointerId);
+    } catch {
+      /* ignore */
+    }
+    if (this.dimDrag) {
+      this.dimDrag = null;
+      return;
+    }
+    if (!pr) return;
+    if (pr.nav) {
+      this.flags.edit = this.flags.overlay = true;
+      return;
+    }
+    if (pr.manip) {
+      this.syncManipulators();
+      return;
+    }
+    const s = getState();
+    if (ev.button === 2) {
+      if (s.sketch && this.tool && this.tool.context()) {
+        this.flags.edit = true;
+        this.updateHint();
+        return;
+      }
+      const target = s.sketch ? null : s.hover;
+      this.onContext(ev.clientX, ev.clientY, target);
+      return;
+    }
+    if (s.sketch && this.tool) {
+      const p = this.skPtr(x, y, ev);
+      if (p) this.tool.up(p);
+      this.flags.edit = true;
+      this.updateHint();
+      return;
+    }
+    if (ev.button !== 0 || pr.moved) return;
+    this.click(x, y, pr.shift || pr.ctrl);
+  }
+
+  private click(x: number, y: number, additive: boolean) {
+    const s = getState();
+    const allowed = this.allowedFor(s);
+    if (!allowed) return;
+    const hit = this.picker.pick(this.renderer, this.cam, x, y, allowed);
+    let item = hit ? this.toSel(hit.target, x, y) : null;
+    if (s.mode.kind === 'pickPlane') {
+      if (item) pickPlaneFor(item);
+      return;
+    }
+    if (s.feature) {
+      if (!item) return;
+      if (item.kind === 'face' && (s.feature.draft.type === 'combine' || s.feature.input === 'targets')) item = { kind: 'body', body: item.body };
+      featurePick(item, true);
+      return;
+    }
+    if (!item) {
+      if (!additive) clearSelection();
+      return;
+    }
+    select(item, additive ? 'toggle' : 'replace');
+  }
+
+  private onDbl(ev: MouseEvent) {
+    const { x, y } = this.local(ev);
+    const s = getState();
+    if (s.sketch && this.tool) {
+      const p = this.skPtr(x, y, ev);
+      if (p) this.tool.dblclick(p);
+      this.flags.edit = true;
+      return;
+    }
+    if (s.feature || s.mode.kind !== 'model') return;
+    const allowed = this.allowedFor(s);
+    if (!allowed) return;
+    const hit = this.picker.pick(this.renderer, this.cam, x, y, allowed);
+    const item = hit ? this.toSel(hit.target, x, y) : null;
+    if (!item) {
+      this.fitAll();
+      return;
+    }
+    if (item.kind === 'face' || item.kind === 'edge') select({ kind: 'body', body: item.body }, 'replace');
+    else if (item.kind === 'profile' || item.kind === 'sketch') editFeature(item.sketch);
+    else if (item.kind === 'plane' && s.doc?.features.some((f) => f.id === item.plane)) editFeature(item.plane);
+  }
+
+  /** Keyboard routing for the active tool; returns true when handled. */
+  handleKey(ev: KeyboardEvent): boolean {
+    const s = getState();
+    if (s.sketch && this.tool) {
+      if (ev.key === 'Escape') {
+        if (this.tool.cancel()) {
+          this.flags.edit = true;
+          this.updateHint();
+          return true;
+        }
+        if (s.sketch.tool !== 'select') {
+          setSketchTool('select');
+          return true;
+        }
+        return false;
+      }
+      if (this.tool.key(ev)) {
+        this.flags.edit = true;
+        this.updateHint();
+        return true;
+      }
+      if (/^[0-9.\-]$/.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey && this.tool.hud()) {
+        this.syncAll();
+        if (this.overlay.focusHud(ev.key)) {
+          ev.preventDefault();
+          return true;
+        }
+      }
+      return false;
+    }
+    if (s.feature && /^[0-9.\-]$/.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey && this.featureHudSpec()) {
+      this.overlay.setHud(this.featureHudSpec());
+      if (this.overlay.focusHud(ev.key)) {
+        ev.preventDefault();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private updateHint() {
+    const s = getState();
+    if (s.sketch && this.tool) setHint(this.tool.hint());
+  }
+
+  private lastAnchor = '';
+  private updateAnchor() {
+    const s = getState();
+    let p: V3 | null = null;
+    const last = s.selection[s.selection.length - 1];
+    if (last && !s.feature && s.mode.kind === 'model') {
+      if (last.kind === 'face' || last.kind === 'edge' || last.kind === 'vertex') p = last.point;
+      else if (last.kind === 'body') {
+        const b = s.regen?.bodies.find((q) => q.id === last.body);
+        if (b) p = [(b.bbox[0][0] + b.bbox[1][0]) / 2, (b.bbox[0][1] + b.bbox[1][1]) / 2, b.bbox[1][2]];
+      } else if (last.kind === 'profile') {
+        const fr = s.regen?.sketches[last.sketch]?.frame;
+        if (fr) p = frameToWorld(fr, last.point);
+      }
+    }
+    let anchor: { x: number; y: number } | null = null;
+    if (p) {
+      const q = this.cam.project(toV3(p));
+      if (!q.behind) anchor = { x: Math.round(q.x), y: Math.round(q.y) };
+    }
+    const key = anchor ? `${anchor.x},${anchor.y}` : '';
+    if (key !== this.lastAnchor) {
+      this.lastAnchor = key;
+      setState({ selAnchor: anchor });
+    }
+  }
+
+  /** If the camera looks straight down a sketch normal, swing to an isometric (Z-up) view onto the sketch's front side. */
+  ensureOblique() {
+    const d = this.cam.viewDir();
+    const s = getState();
+    const draft = s.feature?.draft;
+    let n: Vector3 | null = null;
+    if (draft?.type === 'extrude' && draft.profiles[0]) {
+      const fr = s.regen?.sketches[draft.profiles[0].sketch]?.frame;
+      if (fr) n = toV3(fr.n);
+    }
+    if (!n || Math.abs(d.dot(n)) < 0.97) return;
+    const want = n.clone().multiplyScalar(Math.sign(d.dot(n)) || 1);
+    let best: Vector3 | null = null,
+      bd = -Infinity;
+    for (const sx of [1, -1])
+      for (const sy of [-1, 1])
+        for (const sz of [1, -1]) {
+          const c = new Vector3(sx, sy, sz * 0.85).normalize();
+          const score = c.dot(want) + (sz > 0 ? 0.05 : 0) + (sy < 0 ? 0.02 : 0) + (sx > 0 ? 0.01 : 0);
+          if (score > bd) {
+            bd = score;
+            best = c;
+          }
+        }
+    const q = quatFromDirection(best!);
+    const box = this.sceneBox();
+    if (box) {
+      const sphere = box.getBoundingSphere(new Sphere());
+      this.cam.animateTo({ quat: q, target: sphere.center, distance: this.cam.fitDistance(sphere) * 1.7 }, 420);
+    } else this.cam.animateTo({ quat: q }, 420);
+  }
+
+  // ---------- view commands ----------
+
+  setView(v: ViewName) {
+    this.cam.fit(this.sceneBox(), { quat: viewQuat(v) });
+  }
+
+  fitAll(animate = true) {
+    this.cam.fit(this.sceneBox(), { animate, quat: this.sceneBox() ? undefined : viewQuat('iso') });
+  }
+
+  fitSelection() {
+    const s = getState();
+    const box = new Box3();
+    for (const it of s.selection) {
+      if (it.kind === 'body') {
+        const b = s.regen?.bodies.find((q) => q.id === it.body);
+        if (b) {
+          box.expandByPoint(toV3(b.bbox[0]));
+          box.expandByPoint(toV3(b.bbox[1]));
+        }
+      } else if ('point' in it && Array.isArray(it.point) && it.point.length === 3) {
+        const pt = toV3(it.point as V3);
+        box.expandByPoint(pt.clone().addScalar(5));
+        box.expandByPoint(pt.clone().addScalar(-5));
+      }
+    }
+    if (box.isEmpty()) this.fitAll();
+    else this.cam.fit(box);
+  }
+
+  lookAtSketch() {
+    if (this.frameRef) this.lookAt(this.frameRef);
+  }
+
+  toggleProjection() {
+    const s = getState();
+    const next = s.prefs.projection === 'perspective' ? 'orthographic' : 'perspective';
+    setState({ prefs: { ...s.prefs, projection: next } });
+    try {
+      localStorage.setItem('cadgod.prefs', JSON.stringify({ ...s.prefs, projection: next }));
+    } catch {
+      /* ignore */
+    }
+  }
+}
+

@@ -1,0 +1,41 @@
+import puppeteer from 'puppeteer-core';
+const browser = await puppeteer.launch({ browser: 'firefox', executablePath: '/usr/bin/firefox', headless: true, args: ['--width=1600', '--height=1000'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1600, height: 1000 });
+const logs = [];
+page.on('console', (m) => { if (!['timeStamp', 'debug', 'info'].includes(m.type())) logs.push(`[${m.type()}] ${m.text()}`); });
+page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}\n${e.stack ?? ''}`));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+await page.goto('http://localhost:5173/?home', { waitUntil: 'load' });
+await sleep(800);
+await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('New design'))?.click());
+await page.waitForFunction(() => window.__cadgod?.getState().kernelState === 'ready', { timeout: 60000 });
+await sleep(500);
+// create sketch programmatically on XY + rectangle via the tool
+await page.evaluate(async () => {
+  const m = await import('/src/state/sketch.ts');
+  m.createSketch({ kind: 'origin', plane: 'XY' });
+});
+await sleep(1200);
+const sketchToPage = (u, v) => page.evaluate((u, v) => {
+  const vp = window.__cadgod.vp; const s = window.__cadgod.getState();
+  const fr = s.regen?.sketches[s.sketch.id]?.frame ?? { o: [0,0,0], x: [1,0,0], y: [0,1,0] };
+  const w = [0,1,2].map((i) => fr.o[i] + fr.x[i] * u + fr.y[i] * v);
+  const r = vp.canvas.getBoundingClientRect(); const V = vp.cam.target.constructor;
+  const q = vp.cam.project(new V(w[0], w[1], w[2])); return [r.left + q.x, r.top + q.y];
+}, u, v);
+const click = async (xy) => { await page.mouse.move(xy[0], xy[1], { steps: 4 }); await sleep(60); await page.mouse.click(xy[0], xy[1]); await sleep(200); };
+const toolState = () => page.evaluate(() => { const t = window.__cadgod.vp.tool; return { id: t?.id, picks: t?.picks?.map((p) => p.id), dims: Object.values(window.__cadgod.getState().doc.features[0].data.constraints).filter((c) => c.value !== undefined).map((c) => `${c.type}:${c.value?.toFixed(2)}:${c.driving}`) }; });
+await page.keyboard.press('r'); await sleep(100);
+await click(await sketchToPage(0, 0));
+await click(await sketchToPage(30, 20));
+await page.keyboard.press('d'); await sleep(200);
+console.log('before', JSON.stringify(await toolState()));
+await click(await sketchToPage(15, 0));
+console.log('after pick', JSON.stringify(await toolState()));
+await click(await sketchToPage(15, -6));
+console.log('after place', JSON.stringify(await toolState()));
+await sleep(500);
+console.log('editor present:', await page.evaluate(() => !!document.querySelector('.dim-editor')), 'focused:', await page.evaluate(() => document.activeElement?.className));
+console.log(logs.join('\n'));
+await browser.close();

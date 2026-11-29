@@ -1,0 +1,35 @@
+import '@fontsource-variable/inter';
+import './styles/app.css';
+import { createRoot } from 'react-dom/client';
+import { kernel } from './engine/kernelClient';
+import { openDocument, scheduleRegen } from './state/doc';
+import { loadDocument } from './state/persist';
+import { setState } from './state/store';
+import { App } from './ui/App';
+
+// Boot: start the geometry kernel immediately (it compiles ~23 MB of WASM),
+// restore the last design, then render.
+
+const t0 = performance.now();
+kernel()
+  .readyPromise.then((ms) => {
+    setState({ kernelState: 'ready', kernelMessage: `Geometry kernel ready (${Math.round(ms)} ms)` });
+    console.info(`[cadgod] OpenCascade ready in ${Math.round(performance.now() - t0)} ms`);
+    scheduleRegen();
+  })
+  .catch((e: Error) => {
+    setState({ kernelState: 'error', kernelMessage: `The geometry kernel failed to load: ${e.message}` });
+  });
+
+async function restore() {
+  const params = new URLSearchParams(location.search);
+  const id = params.get('doc') ?? localStorage.getItem('cadgod.lastDoc');
+  if (id && params.get('home') === null) {
+    const d = await loadDocument(id).catch(() => null);
+    if (d) openDocument(d);
+  }
+}
+
+void restore().finally(() => {
+  createRoot(document.getElementById('root')!).render(<App />);
+});

@@ -1,0 +1,127 @@
+import { uid } from '../core/ids';
+import type { LengthUnit } from '../core/units';
+import { emptySketch } from '../sketch/types';
+import type {
+  CadDocument,
+  ChamferFeature,
+  CombineFeature,
+  ExtrudeFeature,
+  Feature,
+  FeatureType,
+  FilletFeature,
+  PlaneFeature,
+  PlaneRef,
+  SketchFeature,
+} from './types';
+import { FEATURE_LABELS } from './types';
+
+export function newDocument(name = 'Untitled', units: LengthUnit = 'mm'): CadDocument {
+  const now = Date.now();
+  return {
+    schema: 1,
+    id: uid(12),
+    name,
+    units,
+    features: [],
+    marker: null,
+    bodies: {},
+    originVisible: true,
+    counters: {},
+    created: now,
+    modified: now,
+  };
+}
+
+/** Next default feature name ("Sketch3"), based on existing names. */
+export function nextFeatureName(doc: CadDocument, type: FeatureType): string {
+  const base = FEATURE_LABELS[type].replace(/\s+/g, '');
+  let n = 1;
+  const names = new Set(doc.features.map((f) => f.name));
+  while (names.has(`${base}${n}`)) n++;
+  return `${base}${n}`;
+}
+
+const fid = () => 'f' + uid(7);
+
+export function makeSketch(doc: CadDocument, plane: PlaneRef): SketchFeature {
+  return { id: fid(), type: 'sketch', name: nextFeatureName(doc, 'sketch'), plane, data: emptySketch(), visible: true };
+}
+
+export function makeExtrude(doc: CadDocument, init: Partial<ExtrudeFeature> = {}): ExtrudeFeature {
+  return {
+    id: fid(),
+    type: 'extrude',
+    name: nextFeatureName(doc, 'extrude'),
+    profiles: [],
+    side: 'one',
+    extent: 'distance',
+    distance: 10,
+    distance2: 10,
+    op: 'new',
+    targets: null,
+    ...init,
+  };
+}
+
+export function makeFillet(doc: CadDocument, init: Partial<FilletFeature> = {}): FilletFeature {
+  return { id: fid(), type: 'fillet', name: nextFeatureName(doc, 'fillet'), edges: [], radius: 2, tangentChain: true, ...init };
+}
+
+export function makeChamfer(doc: CadDocument, init: Partial<ChamferFeature> = {}): ChamferFeature {
+  return {
+    id: fid(),
+    type: 'chamfer',
+    name: nextFeatureName(doc, 'chamfer'),
+    edges: [],
+    mode: 'equal',
+    distance: 1,
+    distance2: 2,
+    flip: false,
+    tangentChain: true,
+    ...init,
+  };
+}
+
+export function makeCombine(doc: CadDocument, init: Partial<CombineFeature> = {}): CombineFeature {
+  return { id: fid(), type: 'combine', name: nextFeatureName(doc, 'combine'), target: null, tools: [], op: 'join', keepTools: false, ...init };
+}
+
+export function makePlane(doc: CadDocument, ref: PlaneRef, offset = 10): PlaneFeature {
+  return { id: fid(), type: 'plane', name: nextFeatureName(doc, 'plane'), ref, offset, visible: true };
+}
+
+/** Feature ids referenced by a feature (direct dependencies). */
+export function featureDependencies(f: Feature): string[] {
+  const out = new Set<string>();
+  const fromName = (n: string) => {
+    const i = n.indexOf('/');
+    if (i > 0) out.add(n.slice(0, i));
+  };
+  const fromPlane = (p: PlaneRef) => {
+    if (p.kind === 'face') fromName(p.face.name);
+    if (p.kind === 'plane') out.add(p.id);
+  };
+  switch (f.type) {
+    case 'sketch':
+      fromPlane(f.plane);
+      for (const e of Object.values(f.data.entities)) {
+        if (e.ref?.kind === 'edge') e.ref.edge.faces.forEach(fromName);
+        if (e.ref?.kind === 'vertex') e.ref.vertex.edges.forEach((en) => en.split('|').forEach(fromName));
+      }
+      break;
+    case 'extrude':
+      f.profiles.forEach((p) => out.add(p.sketch));
+      break;
+    case 'fillet':
+    case 'chamfer':
+      f.edges.forEach((e) => e.faces.forEach(fromName));
+      break;
+    case 'plane':
+      fromPlane(f.ref);
+      break;
+    case 'combine':
+      break;
+  }
+  out.delete(f.id);
+  return [...out];
+}
