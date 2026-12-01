@@ -181,6 +181,35 @@ export interface SweepFeature extends FeatureBase {
   targets: string[] | null;
 }
 
+/** Rigid transform of bodies (optionally copying them). */
+export interface MoveFeature extends FeatureBase {
+  type: 'move';
+  bodies: string[];
+  translate: V3;
+  /** Rotation axis (null = no rotation). */
+  axis: AxisRef | null;
+  angle: number;
+  copy: boolean;
+}
+
+/** Where a joint attaches: a planar/cylindrical face or a straight/circular edge. */
+export type JointSnap = { kind: 'face'; face: FaceRef } | { kind: 'edge'; edge: EdgeRef };
+
+/**
+ * Positions the moving body so its snap meets the fixed body's snap (faces
+ * against each other / axes aligned). Revolute joints turn by `angle`, slider
+ * joints slide by `offset`; rigid joints use both as fixed offsets.
+ */
+export interface JointFeature extends FeatureBase {
+  type: 'joint';
+  kind: 'rigid' | 'revolute' | 'slider';
+  moving: JointSnap | null;
+  fixed: JointSnap | null;
+  angle: number;
+  offset: number;
+  flip: boolean;
+}
+
 /** Geometry imported from a STEP file (kept in the document). */
 export interface ImportFeature extends FeatureBase {
   type: 'import';
@@ -192,6 +221,8 @@ export interface ImportFeature extends FeatureBase {
 }
 
 export type Feature =
+  | MoveFeature
+  | JointFeature
   | ImportFeature
   | SketchFeature
   | ExtrudeFeature
@@ -248,6 +279,8 @@ export const FEATURE_LABELS: Record<FeatureType, string> = {
   loft: 'Loft',
   sweep: 'Sweep',
   import: 'Import',
+  move: 'Move',
+  joint: 'Joint',
 };
 
 export const activeCount = (doc: CadDocument) => (doc.marker === null ? doc.features.length : Math.min(doc.marker, doc.features.length));

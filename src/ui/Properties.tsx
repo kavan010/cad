@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Draft } from 'immer';
 import { formatArea, formatAngle, formatLength, formatVolume, type LengthUnit } from '../core/units';
 import {
@@ -11,6 +11,9 @@ import {
   type Feature,
   type FilletFeature,
   type HoleFeature,
+  type JointFeature,
+  type JointSnap,
+  type MoveFeature,
   type LoftFeature,
   type MirrorFeature,
   type PatternFeature,
@@ -677,6 +680,108 @@ function PatternEditor({ d, input }: { d: PatternFeature; input: string | null }
   );
 }
 
+// ---------- move / joint ----------
+
+function MoveEditor({ d, input }: { d: MoveFeature; input: string | null }) {
+  const axisNames = ['X', 'Y', 'Z'];
+  return (
+    <>
+      <BodiesField ids={d.bodies} active={input === 'bodies'} onActivate={() => setFeatureInput('bodies')} onClear={() => upd<MoveFeature>((x) => void (x.bodies = []))} />
+      {[0, 1, 2].map((i) => (
+        <Field key={i} label={`Move ${axisNames[i]}`}>
+          <ValueInput value={d.translate[i]} kind="length" onCommit={(v) => upd<MoveFeature>((x) => void (x.translate[i] = v))} />
+        </Field>
+      ))}
+      <AxisField label="Rotate about" value={d.axis} active={input === 'axis'} onActivate={() => setFeatureInput('axis')} onWorld={(k) => upd<MoveFeature>((x) => void (x.axis = { kind: 'world', axis: k }))} />
+      {d.axis && (
+        <Field label="Angle">
+          <ValueInput value={d.angle} kind="angle" onCommit={(v) => upd<MoveFeature>((x) => void (x.angle = v))} />
+        </Field>
+      )}
+      <Field label="">
+        <Toggle label="Create a copy" checked={d.copy} onChange={(v) => upd<MoveFeature>((x) => void (x.copy = v))} />
+      </Field>
+    </>
+  );
+}
+
+function snapLabel(sn: JointSnap | null, empty: string) {
+  if (!sn) return empty;
+  return sn.kind === 'face' ? 'Face' : 'Edge';
+}
+
+function JointEditor({ d, input }: { d: JointFeature; input: string | null }) {
+  const [driving, setDriving] = useState(false);
+  useEffect(() => {
+    if (!driving) return;
+    const t0 = performance.now();
+    const base = { angle: d.angle, offset: d.offset };
+    const range = Math.max(10, Math.abs(d.offset) * 2);
+    const id = window.setInterval(() => {
+      const t = (performance.now() - t0) / 1000;
+      upd<JointFeature>((x) => {
+        if (x.kind === 'slider') x.offset = (Math.sin(t * 1.5) * 0.5 + 0.5) * range;
+        else x.angle = (base.angle + t * 1.2) % (2 * Math.PI);
+      });
+    }, 60);
+    return () => {
+      window.clearInterval(id);
+      upd<JointFeature>((x) => {
+        x.angle = base.angle;
+        x.offset = base.offset;
+      });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [driving]);
+  return (
+    <>
+      <Field label="Type">
+        <Segmented
+          value={d.kind}
+          options={[
+            { value: 'rigid', label: 'Rigid' },
+            { value: 'revolute', label: 'Revolute' },
+            { value: 'slider', label: 'Slider' },
+          ]}
+          onChange={(v) => upd<JointFeature>((x) => void (x.kind = v))}
+        />
+      </Field>
+      <Field label="Moving">
+        <div className={`picker${input === 'moving' ? ' active' : ''}`} onClick={() => setFeatureInput('moving')}>
+          <Icon name="select" size={14} />
+          <span className="grow">{snapLabel(d.moving, 'Face or edge on the moving part')}</span>
+        </div>
+      </Field>
+      <Field label="Attach to">
+        <div className={`picker${input === 'fixed' ? ' active' : ''}`} onClick={() => setFeatureInput('fixed')}>
+          <Icon name="select" size={14} />
+          <span className="grow">{snapLabel(d.fixed, 'Face or edge to attach to')}</span>
+        </div>
+      </Field>
+      {d.kind !== 'slider' && (
+        <Field label={d.kind === 'revolute' ? 'Angle (motion)' : 'Angle'}>
+          <ValueInput value={d.angle} kind="angle" onCommit={(v) => upd<JointFeature>((x) => void (x.angle = v))} />
+        </Field>
+      )}
+      {d.kind !== 'revolute' && (
+        <Field label={d.kind === 'slider' ? 'Distance (motion)' : 'Offset'}>
+          <ValueInput value={d.offset} kind="length" onCommit={(v) => upd<JointFeature>((x) => void (x.offset = v))} />
+        </Field>
+      )}
+      <Field label="">
+        <Toggle label="Flip direction" checked={d.flip} onChange={(v) => upd<JointFeature>((x) => void (x.flip = v))} />
+      </Field>
+      {d.kind !== 'rigid' && d.moving && d.fixed && (
+        <Field label="Drive">
+          <button className={`btn small${driving ? ' on' : ''}`} onClick={() => setDriving(!driving)}>
+            <Icon name={driving ? 'suppress' : 'play'} size={13} /> {driving ? 'Stop' : d.kind === 'revolute' ? 'Animate rotation' : 'Animate slide'}
+          </button>
+        </Field>
+      )}
+    </>
+  );
+}
+
 function FeatureEditor() {
   const fs = useApp((s) => s.feature);
   if (!fs) return null;
@@ -703,6 +808,8 @@ function FeatureEditor() {
       {d.type === 'pressPull' && <PressPullEditor d={d} input={fs.input} />}
       {d.type === 'mirror' && <MirrorEditor d={d} input={fs.input} />}
       {d.type === 'pattern' && <PatternEditor d={d} input={fs.input} />}
+      {d.type === 'move' && <MoveEditor d={d} input={fs.input} />}
+      {d.type === 'joint' && <JointEditor d={d} input={fs.input} />}
       <StatusMessage />
       <OkCancel />
       <div className="section-title">Tips</div>
@@ -718,6 +825,8 @@ function FeatureEditor() {
         {d.type === 'shell' && 'Click faces to open them. With no open faces the body is hollowed with a closed cavity.'}
         {d.type === 'pressPull' && 'Drag the arrow or type a distance: positive adds material, negative removes it. References to the face follow it.'}
         {d.type === 'mirror' && 'Pick bodies, then a plane: an origin plane, a construction plane or a planar face.'}
+        {d.type === 'move' && 'Pick bodies, then type distances or a rotation. References to the moved faces follow them.'}
+        {d.type === 'joint' && 'Pick a face or circular edge on the part to move, then one on the part to attach it to. Faces meet face to face; cylinders and circular edges line up on their axes.'}
         {d.type === 'pattern' && 'Circular patterns spread copies evenly over the total angle (360° = full circle). Pick an edge or sketch line to use as the axis.'}
       </div>
     </div>

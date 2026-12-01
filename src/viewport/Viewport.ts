@@ -545,9 +545,18 @@ export class Viewport {
     };
     if (d?.type === 'shell') d.faces.forEach(faceHl);
     if (d?.type === 'pressPull') faceHl(d.face);
-    if (d?.type === 'mirror' || d?.type === 'pattern') for (const b of d.bodies) out.push({ kind: 'body', body: b, style: 'input' });
+    if (d?.type === 'mirror' || d?.type === 'pattern' || d?.type === 'move') for (const b of d.bodies) out.push({ kind: 'body', body: b, style: 'input' });
+    if (d?.type === 'joint') {
+      for (const sn of [d.moving, d.fixed]) {
+        if (sn?.kind === 'face') faceHl(sn.face);
+        if (sn?.kind === 'edge') {
+          const hit = this.findEdge(sn.edge);
+          if (hit) out.push({ kind: 'edge', body: hit.body, index: hit.index, style: 'input' });
+        }
+      }
+    }
     if (d?.type === 'shell' && !d.faces.length && d.body) out.push({ kind: 'body', body: d.body, style: 'input' });
-    const axes = d?.type === 'revolve' ? [d.axis] : d?.type === 'pattern' ? [d.axis, d.dir2] : [];
+    const axes = d?.type === 'revolve' || d?.type === 'move' ? [d.axis] : d?.type === 'pattern' ? [d.axis, d.dir2] : [];
     for (const a of axes) {
       if (a?.kind !== 'edge') continue;
       const hit = this.findEdge(a.edge);

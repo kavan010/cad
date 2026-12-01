@@ -3,7 +3,7 @@ import { activeCount, type BooleanOp, type Feature } from '../doc/types';
 import type { SketchData } from '../sketch/types';
 import { evalChamfer, evalCombine, evalExtrude, evalFillet, evalPlane, evalSketch, FeatureError, type StepOutput } from './features';
 import { cloneMesh, meshBody } from './mesh';
-import { evalHole, evalImport, evalLoft, evalMirror, evalPattern, evalPressPull, evalRevolve, evalShell, evalSweep } from './advanced';
+import { evalHole, evalImport, evalJoint, evalMove, evalLoft, evalMirror, evalPattern, evalPressPull, evalRevolve, evalShell, evalSweep } from './advanced';
 import { emptyState, type ModelState } from './model';
 import { disposeBody, type BodyState } from './naming';
 import { areaOf, occError, volumeOf } from './occ';
@@ -96,6 +96,10 @@ export class Regenerator {
         return evalSweep(f, st, stepKey, wantTools);
       case 'import':
         return evalImport(f, st, stepKey);
+      case 'move':
+        return evalMove(f, st, stepKey);
+      case 'joint':
+        return evalJoint(f, st, stepKey);
     }
   }
 

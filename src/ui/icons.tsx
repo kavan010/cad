@@ -73,6 +73,8 @@ const P: Record<string, string> = {
   loft: 'M4 19h10l2-4H6z M8 5h8l1 3H7z M5 18l3-11 M15 18l2-10',
   sweep: 'M4 18c4 0 6-12 16-12 M3 15h4v5H3z M18 4l3 2-3 2',
   measure: 'M3 17L17 3l4 4L7 21z M7 13l2 2 M10 10l2 2 M13 7l2 2',
+  move: 'M12 3v18 M3 12h18 M12 3l-3 3 M12 3l3 3 M12 21l-3-3 M12 21l3-3 M3 12l3-3 M3 12l3 3 M21 12l-3-3 M21 12l-3 3',
+  joint: 'M5 9h8v6H5z M13 12h6 M17 7a5 5 0 0 1 0 10 M9 9V5 M9 19v-4',
   sectionCut: 'M4 8l8-4 8 4v8l-8 4-8-4z M3 13l18-4 M12 4v16',
   interference: 'M9 5a5 5 0 1 1 0 10A5 5 0 0 1 9 5z M15 9a5 5 0 1 1 0 10 5 5 0 0 1 0-10z M12 10.5l1.5 1.5-1.5 1.5-1.5-1.5z',
   material: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 3v18 M4 7.5l16 9 M20 7.5l-16 9',
@@ -143,4 +145,6 @@ export const FEATURE_ICONS: Record<string, IconName> = {
   loft: 'loft',
   sweep: 'sweep',
   import: 'upload',
+  move: 'move',
+  joint: 'joint',
 };

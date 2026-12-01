@@ -5,6 +5,8 @@ import {
   makeExtrude,
   makeFillet,
   makeHole,
+  makeJoint,
+  makeMove,
   makeLoft,
   makeMirror,
   makePattern,
@@ -14,7 +16,7 @@ import {
   makeShell,
   makeSweep,
 } from '../doc/factory';
-import { activeCount, FEATURE_LABELS, type AxisRef, type BooleanOp, type ExtrudeFeature, type FaceRef, type Feature, type PlaneRef, type ProfileRef } from '../doc/types';
+import { activeCount, FEATURE_LABELS, type AxisRef, type BooleanOp, type ExtrudeFeature, type FaceRef, type Feature, type JointSnap, type PlaneRef, type ProfileRef } from '../doc/types';
 import type { EdgeRef } from '../sketch/types';
 import { commit, scheduleRegen } from './doc';
 import { arrangementOf, profileRefOf } from './regions';
@@ -43,6 +45,8 @@ export const DEFAULT_INPUT: Record<Feature['type'], string | null> = {
   loft: 'profiles',
   sweep: 'profiles',
   import: null,
+  move: 'bodies',
+  joint: 'moving',
 };
 
 export type PickWant = 'profile' | 'sketch' | 'line' | 'edge' | 'axisEdge' | 'face' | 'planarFace' | 'plane' | 'body';
@@ -80,6 +84,10 @@ export function featureWants(fs: FeatureSession): Set<PickWant> {
       return inp === 'plane' ? w('plane', 'planarFace') : w('body');
     case 'pattern':
       return inp === 'axis' || inp === 'axis2' ? w('line', 'axisEdge') : w('body');
+    case 'move':
+      return inp === 'axis' ? w('line', 'axisEdge') : w('body');
+    case 'joint':
+      return w('face', 'axisEdge');
   }
 }
 
@@ -105,6 +113,19 @@ export function faceRefOf(item: Extract<SelItem, { kind: 'face' }>): FaceRef | n
 
 export function axisRefFromSel(item: SelItem): AxisRef | null {
   if (item.kind === 'sketch' && item.entity) return { kind: 'sketchLine', sketch: item.sketch, line: item.entity };
+  if (item.kind === 'edge') {
+    const r = edgeRefOf(item);
+    return r ? { kind: 'edge', edge: r } : null;
+  }
+  return null;
+}
+
+/** Joint snap from a picked face or edge. */
+export function snapOf(item: SelItem): JointSnap | null {
+  if (item.kind === 'face') {
+    const r = faceRefOf(item);
+    return r ? { kind: 'face', face: r } : null;
+  }
   if (item.kind === 'edge') {
     const r = edgeRefOf(item);
     return r ? { kind: 'edge', edge: r } : null;
@@ -252,6 +273,17 @@ export function startFeature(type: CreatableFeature) {
       const plane = sel.filter((x) => x.kind === 'plane').map(planeRefFromSel).find(Boolean) ?? null;
       draft = makeMirror(doc, { bodies, plane });
       input = bodies.length ? 'plane' : 'bodies';
+      break;
+    }
+    case 'move': {
+      draft = makeMove(doc, { bodies: bodiesOfSelection(sel) });
+      break;
+    }
+    case 'joint': {
+      const it = sel.find((x) => x.kind === 'face' || x.kind === 'edge');
+      const snap = it ? snapOf(it) : null;
+      draft = makeJoint(doc, { moving: snap });
+      input = snap ? 'fixed' : 'moving';
       break;
     }
     case 'pattern': {
@@ -407,9 +439,22 @@ export function featurePick(item: SelItem, additive = true) {
     if (ref) updateDraft((x) => void (x.type === 'pressPull' && (x.face = castDraft(ref))));
     return;
   }
-  if ((d.type === 'mirror' || d.type === 'pattern') && item.kind === 'body') {
+  if (d.type === 'move' && fs.input === 'axis') {
+    const ax = axisRefFromSel(item);
+    if (ax) updateDraft((x) => void (x.type === 'move' && (x.axis = castDraft(ax))));
+    return;
+  }
+  if (d.type === 'joint') {
+    const snap = snapOf(item);
+    if (!snap) return;
+    const which = fs.input === 'fixed' ? 'fixed' : 'moving';
+    updateDraft((x) => void (x.type === 'joint' && (x[which] = castDraft(snap))));
+    if (which === 'moving') setFeatureInput('fixed');
+    return;
+  }
+  if ((d.type === 'mirror' || d.type === 'pattern' || d.type === 'move') && item.kind === 'body') {
     updateDraft((x) => {
-      if (x.type !== 'mirror' && x.type !== 'pattern') return;
+      if (x.type !== 'mirror' && x.type !== 'pattern' && x.type !== 'move') return;
       x.bodies = x.bodies.includes(item.body) ? x.bodies.filter((b) => b !== item.body) : [...x.bodies, item.body];
     });
     return;
@@ -488,6 +533,10 @@ export function missingInput(d: Feature): string | null {
       return !d.bodies.length ? 'Select bodies to mirror' : !d.plane ? 'Select a mirror plane' : null;
     case 'pattern':
       return d.bodies.length ? null : 'Select bodies to pattern';
+    case 'move':
+      return d.bodies.length ? null : 'Select bodies to move';
+    case 'joint':
+      return !d.moving ? 'Select a face or edge on the part that moves' : !d.fixed ? 'Select a face or edge to attach it to' : null;
     default:
       return null;
   }

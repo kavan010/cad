@@ -194,6 +194,8 @@ export const COMMANDS: Command[] = [
   { id: 'inspect.section', label: 'Section Analysis', group: 'Inspect', icon: 'sectionCut', keywords: 'cut clip cross section view', when: hasDoc, run: () => (getState().section ? closeSection() : startSection()) },
   { id: 'inspect.interference', label: 'Interference', group: 'Inspect', icon: 'interference', keywords: 'collision overlap clash check', when: hasDoc, run: () => void runInterference() },
   { id: 'inspect.measure', label: 'Measure', group: 'Inspect', icon: 'measure', shortcut: 'I', keys: ['i'], keywords: 'distance angle area volume length inspect', when: hasDoc, run: () => (getState().mode.kind === 'measure' ? exitMeasure() : startMeasure()) },
+  { id: 'modify.move', label: 'Move / Copy', group: 'Modify', icon: 'move', shortcut: 'M', keys: ['m'], keywords: 'translate rotate position copy', when: inModel, run: () => startFeature('move') },
+  { id: 'assemble.joint', label: 'Joint', group: 'Assemble', icon: 'joint', shortcut: 'J', keys: ['j'], keywords: 'assembly mate revolute slider rigid connect', when: inModel, run: () => startFeature('joint') },
   { id: 'modify.shell', label: 'Shell', group: 'Modify', icon: 'shell', keywords: 'hollow thickness wall', when: inModel, run: () => startFeature('shell') },
   { id: 'feature.ok', label: 'OK (finish feature)', group: 'Edit', shortcut: 'Enter', keys: ['enter'], when: (s) => !!s.feature, run: () => void okFeature() },
   // timeline

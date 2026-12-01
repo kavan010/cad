@@ -1,6 +1,6 @@
 import type { TopoDS_Edge, TopoDS_Shape, TopoDS_Wire } from 'replicad-opencascadejs';
 import { add3, cross3, dist3, dot3, frameToWorld, len3, norm3, scale3, sub3, type Frame, type V3 } from '../core/math';
-import type { AxisRef, HoleFeature, ImportFeature, LoftFeature, MirrorFeature, PatternFeature, PressPullFeature, RevolveFeature, ShellFeature, SweepFeature } from '../doc/types';
+import type { AxisRef, HoleFeature, ImportFeature, JointFeature, JointSnap, MoveFeature, LoftFeature, MirrorFeature, PatternFeature, PressPullFeature, RevolveFeature, ShellFeature, SweepFeature } from '../doc/types';
 import { curvesFromSketch, curvePoint, type Curve2 } from '../sketch/geom';
 import { knotsWithMults } from '../sketch/spline';
 import {
@@ -807,4 +807,159 @@ export function evalImport(f: ImportFeature, st: ModelState, version: string): S
       /* already gone */
     }
   }
+}
+
+// ---------- move / joint ----------
+
+/** Row-major 3x4 rigid transform. */
+type M34 = number[];
+
+const M_ID: M34 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+
+function mMul(a: M34, b: M34): M34 {
+  const o: M34 = new Array(12).fill(0);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 4; c++) {
+      let v = c === 3 ? a[r * 4 + 3] : 0;
+      for (let k = 0; k < 3; k++) v += a[r * 4 + k] * b[k * 4 + c];
+      o[r * 4 + c] = v;
+    }
+  }
+  return o;
+}
+
+const mTrans = (v: V3): M34 => [1, 0, 0, v[0], 0, 1, 0, v[1], 0, 0, 1, v[2]];
+
+/** Rotation by `ang` about the axis through `o` with direction `d` (Rodrigues). */
+function mRot(o: V3, dIn: V3, ang: number): M34 {
+  const [x, y, z] = norm3(dIn);
+  const c = Math.cos(ang),
+    s = Math.sin(ang),
+    t = 1 - c;
+  const R: M34 = [t * x * x + c, t * x * y - s * z, t * x * z + s * y, 0, t * x * y + s * z, t * y * y + c, t * y * z - s * x, 0, t * x * z - s * y, t * y * z + s * x, t * z * z + c, 0];
+  return mMul(mTrans(o), mMul(R, mTrans(scale3(o, -1))));
+}
+
+/** Minimal rotation taking unit vector a onto b, about point o. */
+function mAlign(o: V3, a: V3, b: V3): M34 {
+  const ax = cross3(a, b);
+  const s = len3(ax),
+    c = dot3(a, b);
+  if (s < 1e-12) {
+    if (c > 0) return M_ID;
+    // opposite: half turn about any perpendicular
+    const p = Math.abs(a[0]) < 0.9 ? cross3(a, [1, 0, 0]) : cross3(a, [0, 1, 0]);
+    return mRot(o, p, Math.PI);
+  }
+  return mRot(o, ax, Math.atan2(s, c));
+}
+
+const mApply = (m: M34, p: V3): V3 => [0, 1, 2].map((r) => m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3]) as V3;
+
+function placement(m: M34, tag: string): Placement {
+  return {
+    tag,
+    trsf: (s) => {
+      const t = s.add(new (oc().gp_Trsf)());
+      t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+      return t;
+    },
+  };
+}
+
+/** Transform a body in place: same id and face names, so references keep working. */
+function moveBody(b: BodyState, m: M34, version: string): BodyState {
+  const O = oc();
+  const s = new Scope();
+  try {
+    const tr = s.add(new O.BRepBuilderAPI_Transform(b.shape, placement(m, '').trsf(s), true, false));
+    if (!tr.IsDone()) throw new FeatureError('Transform failed');
+    const shape = tr.Shape();
+    const faces = explore(shape, 'TopAbs_FACE');
+    const names: (string | null)[] = faces.items.map(() => null);
+    bodyFaces(b).items.forEach((fc, i) => {
+      const mfc = tr.ModifiedShape(fc);
+      const ri = faces.indexOf(mfc);
+      if (ri >= 0) names[ri] = b.faceNames[i];
+      mfc.delete();
+    });
+    faces.dispose();
+    return newBody(b.id, b.name, shape, fillNames(names, `${b.id}/mv`), `${version}:${b.id}`, b.creator);
+  } finally {
+    s.dispose();
+  }
+}
+
+export function evalMove(f: MoveFeature, st: ModelState, version: string): StepOutput {
+  const targets = st.bodies.filter((b) => f.bodies.includes(b.id));
+  if (!targets.length) throw new FeatureError(f.bodies.length ? 'The selected bodies no longer exist' : 'Select bodies to move');
+  let m = M_ID;
+  if (f.axis && Math.abs(f.angle) > 1e-12) {
+    const ax = resolveAxis(f.axis, st);
+    m = mRot(ax.o, ax.d, f.angle);
+  }
+  m = mMul(mTrans(f.translate), m);
+  if (f.copy) return placeCopies(st, f.bodies, [placement(m, 'c')], false, f.id, version);
+  const moved = new Map(targets.map((b) => [b.id, moveBody(b, m, version)]));
+  return { state: withBodies(st, st.bodies.map((b) => moved.get(b.id) ?? b)), status: ok() };
+}
+
+interface SnapFrame {
+  body: BodyState;
+  o: V3;
+  z: V3;
+}
+
+/** Joint origin + direction of a face (plane: centroid / normal; cylinder: axis) or an edge. */
+export function resolveSnap(sn: JointSnap | null, st: ModelState, what: string): SnapFrame {
+  if (!sn) throw new FeatureError(`Select the ${what} snap: a face or a circular edge`);
+  if (sn.kind === 'face') {
+    const r = resolveFaceRef(st.bodies, sn.face);
+    if (!r) throw new FeatureError(`The ${what} face no longer exists`);
+    const pl = planeOfFace(r.face);
+    if (pl) return { body: r.body, o: centerOfMass(r.face, 'surface'), z: norm3(pl.n) };
+    const O = oc();
+    const sa = new O.BRepAdaptor_Surface(r.face, true);
+    try {
+      if ((sa.GetType() as unknown as string) !== 'GeomAbs_Cylinder') throw new FeatureError(`The ${what} face must be planar or cylindrical`);
+      const cy = sa.Cylinder();
+      const ax = cy.Axis();
+      const l = ax.Location(),
+        d = ax.Direction();
+      const o: V3 = [l.X(), l.Y(), l.Z()],
+        z: V3 = [d.X(), d.Y(), d.Z()];
+      [l, d, ax, cy].forEach((x) => x.delete());
+      // axis point level with the face centre
+      const c = centerOfMass(r.face, 'surface');
+      return { body: r.body, o: add3(o, scale3(z, dot3(sub3(c, o), z))), z: norm3(z) };
+    } finally {
+      sa.delete();
+    }
+  }
+  const r = resolveEdgeRef(st.bodies, sn.edge);
+  if (!r) throw new FeatureError(`The ${what} edge no longer exists`);
+  const c = edgeCurveInfo(r.edge);
+  if (c.type === 'circle') return { body: r.body, o: c.c, z: norm3(c.n) };
+  if (c.type === 'line') return { body: r.body, o: scale3(add3(c.a, c.b), 0.5), z: norm3(sub3(c.b, c.a)) };
+  throw new FeatureError(`The ${what} edge must be straight or circular`);
+}
+
+/** Transform that brings the moving snap onto the fixed one, then applies the joint values. */
+export function jointMatrix(mov: { o: V3; z: V3 }, fix: { o: V3; z: V3 }, f: Pick<JointFeature, 'angle' | 'offset' | 'flip'>): M34 {
+  const target = f.flip ? fix.z : scale3(fix.z, -1);
+  let m = mMul(mTrans(sub3(fix.o, mov.o)), mAlign(mov.o, mov.z, target));
+  m = mMul(mRot(fix.o, fix.z, f.angle), m);
+  return mMul(mTrans(scale3(fix.z, f.offset)), m);
+}
+
+export function evalJoint(f: JointFeature, st: ModelState, version: string): StepOutput {
+  const mov = resolveSnap(f.moving, st, 'moving');
+  const fix = resolveSnap(f.fixed, st, 'fixed');
+  if (mov.body === fix.body) throw new FeatureError('Pick snaps on two different bodies');
+  const m = jointMatrix(mov, fix, f);
+  const moved = moveBody(mov.body, m, version);
+  // sanity: the snap origin landed on the target
+  const landed = mApply(m, mov.o);
+  const warn = dist3(landed, add3(fix.o, scale3(fix.z, f.offset))) > 1e-6 ? 'Joint could not be solved exactly' : undefined;
+  return { state: withBodies(st, st.bodies.map((b) => (b.id === mov.body.id ? moved : b))), status: ok(warn) };
 }

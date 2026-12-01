@@ -174,6 +174,10 @@ export function Ribbon() {
         <SplitTool ids={['modify.fillet', 'modify.chamfer']} label={featureType === 'chamfer' ? 'Chamfer' : 'Fillet'} activeId={featureType ? `modify.${featureType}` : null} />
         <ToolButton id="modify.shell" label="Shell" active={featureType === 'shell'} />
         <ToolButton id="modify.combine" label="Combine" active={featureType === 'combine'} />
+        <ToolButton id="modify.move" label="Move" active={featureType === 'move'} />
+      </Group>
+      <Group label="Assemble">
+        <ToolButton id="assemble.joint" label="Joint" active={featureType === 'joint'} />
       </Group>
       <Group label="Insert">
         <ToolButton id="file.insertStep" label="STEP" />

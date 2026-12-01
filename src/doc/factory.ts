@@ -8,6 +8,8 @@ import type {
   ExtrudeFeature,
   HoleFeature,
   ImportFeature,
+  JointFeature,
+  MoveFeature,
   LoftFeature,
   MirrorFeature,
   PatternFeature,
@@ -166,6 +168,14 @@ export function makeImport(doc: CadDocument, fileName: string, data: string, has
   return { id: fid(), type: 'import', name: base.slice(0, 40), fileName, format: 'step', data, hash };
 }
 
+export function makeMove(doc: CadDocument, init: Partial<MoveFeature> = {}): MoveFeature {
+  return { id: fid(), type: 'move', name: nextFeatureName(doc, 'move'), bodies: [], translate: [0, 0, 0], axis: null, angle: 0, copy: false, ...init };
+}
+
+export function makeJoint(doc: CadDocument, init: Partial<JointFeature> = {}): JointFeature {
+  return { id: fid(), type: 'joint', name: nextFeatureName(doc, 'joint'), kind: 'rigid', moving: null, fixed: null, angle: 0, offset: 0, flip: false, ...init };
+}
+
 /** Feature ids referenced by a feature (direct dependencies). */
 export function featureDependencies(f: Feature): string[] {
   const out = new Set<string>();
@@ -217,6 +227,16 @@ export function featureDependencies(f: Feature): string[] {
       break;
     case 'pattern':
       if (f.axis.kind === 'sketchLine') out.add(f.axis.sketch);
+      break;
+    case 'move':
+      if (f.axis?.kind === 'sketchLine') out.add(f.axis.sketch);
+      if (f.axis?.kind === 'edge') f.axis.edge.faces.forEach(fromName);
+      break;
+    case 'joint':
+      for (const sn of [f.moving, f.fixed]) {
+        if (sn?.kind === 'face') fromName(sn.face.name);
+        if (sn?.kind === 'edge') sn.edge.faces.forEach(fromName);
+      }
       break;
     case 'combine':
     case 'import':
