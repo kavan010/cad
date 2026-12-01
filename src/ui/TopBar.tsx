@@ -1,3 +1,4 @@
+import { cloudAvailable } from '../state/cloud';
 import { useEffect, useRef, useState } from 'react';
 import { closeDocument, redo, undo } from '../state/doc';
 import { Mark } from './Home';
@@ -125,7 +126,7 @@ function DocTitle() {
       ? 'Save failed'
       : saveState !== 'saved' || cloud === 'syncing'
         ? 'Saving…'
-        : cloud === 'offline'
+        : cloud === 'offline' || !cloudAvailable()
           ? 'Saved in this browser'
           : 'Saved to projects';
   return (
@@ -154,7 +155,7 @@ function DocTitle() {
           {name}
         </span>
       )}
-      <span className={`save-state ${saveState === 'saved' && cloud === 'syncing' ? 'saving' : saveState}${cloud === 'offline' ? ' offline' : ''}`} title="Designs save automatically to the public project gallery">
+      <span className={`save-state ${saveState === 'saved' && cloud === 'syncing' ? 'saving' : saveState}${cloud === 'offline' || !cloudAvailable() ? ' offline' : ''}`} title={cloudAvailable() ? 'Designs save automatically to the public project gallery' : 'Saved in this browser only (the project gallery is not reachable)'}>
         <span className="dot" />
         {label}
       </span>
