@@ -1,0 +1,44 @@
+import puppeteer from 'puppeteer-core';
+// Fusion-style: select a body face, press E, type a distance.
+const browser = await puppeteer.launch({ browser: 'firefox', executablePath: '/usr/bin/firefox', headless: true, args: ['--width=1600', '--height=1000'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1600, height: 1000 });
+const logs = [];
+page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const check = (label, cond, info) => { console.log(`${cond ? 'PASS' : 'FAIL'} ${label}${info ? ' ' + info : ''}`); if (!cond) process.exitCode = 1; };
+const toPage = (p) => page.evaluate((p) => { const vp = window.__cadgod.vp; const r = vp.canvas.getBoundingClientRect(); const V = vp.cam.target.constructor; const q = vp.cam.project(new V(p[0], p[1], p[2])); return [r.left + q.x, r.top + q.y]; }, p);
+const key = async (k) => { await page.keyboard.press(k); await sleep(250); };
+await page.goto('http://localhost:5173/?local', { waitUntil: 'load' });
+await sleep(800);
+await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('New design'))?.click());
+await page.waitForFunction(() => window.__cadgod?.getState().kernelState === 'ready', { timeout: 60000 });
+await sleep(400);
+await page.evaluate(async () => {
+  const F = await import('/src/doc/factory.ts');
+  const { addLine, addConstraint } = await import('/src/sketch/edit.ts');
+  const { buildArrangement } = await import('/src/sketch/regions.ts');
+  const { curvesFromSketch } = await import('/src/sketch/geom.ts');
+  const { commit, scheduleRegen } = await import('/src/state/doc.ts');
+  commit('setup', (d) => {
+    const s = F.makeSketch(d, { kind: 'origin', plane: 'XY' });
+    const L = [addLine(s.data, [0, 0], [20, 0]), addLine(s.data, [20, 0], [20, 20]), addLine(s.data, [20, 20], [0, 20]), addLine(s.data, [0, 20], [0, 0])];
+    for (let i = 0; i < 4; i++) addConstraint(s.data, 'coincident', [L[i].p2, L[(i + 1) % 4].p1]);
+    s.visible = false;
+    d.features.push(s);
+    const r = buildArrangement(curvesFromSketch(s.data)).regions[0];
+    d.features.push(F.makeExtrude(d, { profiles: [{ sketch: s.id, curves: r.curves, holes: r.holeCurves, pt: r.pt }], distance: 10 }));
+  });
+  scheduleRegen();
+});
+await sleep(1500);
+await page.evaluate(() => window.__cadgod.vp.setView('iso')); await sleep(700);
+const xy = await toPage([10, 10, 10]);
+await page.mouse.move(xy[0], xy[1], { steps: 4 }); await sleep(100);
+await page.mouse.click(xy[0], xy[1]); await sleep(300);
+await key('e'); await sleep(1200);
+await page.keyboard.type('5'); await key('Enter'); await sleep(800); await key('Enter'); await sleep(1500);
+const r = await page.evaluate(() => { const s = window.__cadgod.getState(); const f = s.doc.features.at(-1); return { type: f.type, faces: f.faces?.length, status: s.regen.status[f.id]?.state, bodies: s.regen.bodies.map((b) => [Math.round(b.volume), b.mesh.faces.length]) }; });
+check('face extrude joins', r.type === 'extrude' && r.faces === 1 && r.status === 'ok' && r.bodies.length === 1 && r.bodies[0][0] === 6000 && r.bodies[0][1] === 6, JSON.stringify(r));
+console.log('LOGS', logs.join('\n'));
+await browser.close();

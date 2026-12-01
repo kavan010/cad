@@ -98,7 +98,14 @@ function ExtrudeEditor({ d, input }: { d: ExtrudeFeature; input: string | null }
   const bodies = useApp((s) => s.regen?.bodies.length ?? 0);
   return (
     <>
-      <Picker label="Profiles" count={d.profiles.length} active={input === 'profiles'} onActivate={() => setFeatureInput('profiles')} onClear={() => upd<ExtrudeFeature>((x) => void (x.profiles = []))} empty="Select profiles" />
+      <Picker
+        label="Profiles"
+        count={d.profiles.length + (d.faces?.length ?? 0)}
+        active={input === 'profiles'}
+        onActivate={() => setFeatureInput('profiles')}
+        onClear={() => upd<ExtrudeFeature>((x) => void ((x.profiles = []), (x.faces = [])))}
+        empty="Select profiles or faces"
+      />
       <Field label="Direction">
         <Segmented
           value={d.side}

@@ -61,6 +61,7 @@ export function featureWants(fs: FeatureSession): Set<PickWant> {
     case 'import':
       return w();
     case 'extrude':
+      return inp === 'targets' ? w('body') : w('profile', 'planarFace');
     case 'loft':
       return inp === 'targets' ? w('body') : w('profile');
     case 'revolve':
@@ -224,7 +225,17 @@ export function startFeature(type: CreatableFeature) {
   let input: string | null = null;
   switch (type) {
     case 'extrude': {
-      draft = makeExtrude(doc, { profiles: pickedProfiles(), op: defaultOp });
+      // selected planar faces extrude directly (Fusion style)
+      const faces = sel
+        .filter((x) => x.kind === 'face')
+        .map((x) => {
+          const it = x as Extract<SelItem, { kind: 'face' }>;
+          const fi = s.regen?.bodies.find((b) => b.id === it.body)?.mesh.faces[it.index];
+          return fi?.type === 'plane' ? faceRefOf(it) : null;
+        })
+        .filter(Boolean) as FaceRef[];
+      const profiles = faces.length && !sel.some((x) => x.kind === 'profile') ? [] : pickedProfiles();
+      draft = makeExtrude(doc, { profiles, faces, op: defaultOp });
       break;
     }
     case 'revolve': {
@@ -395,6 +406,19 @@ export function featurePick(item: SelItem, additive = true) {
     if (after?.type === 'sweep' && !after.path && after.profiles.length) setFeatureInput('path');
     return;
   }
+  if (d.type === 'extrude' && fs.input !== 'targets' && item.kind === 'face') {
+    const ref = faceRefOf(item);
+    if (!ref) return;
+    updateDraft((x) => {
+      if (x.type !== 'extrude') return;
+      const faces = x.faces ?? [];
+      const i = faces.findIndex((f) => f.name === ref.name);
+      if (i >= 0) faces.splice(i, 1);
+      else faces.push(castDraft(ref));
+      x.faces = faces;
+    });
+    return;
+  }
   if ((d.type === 'revolve' && fs.input === 'axis') || (d.type === 'pattern' && (fs.input === 'axis' || fs.input === 'axis2'))) {
     const ax = axisRefFromSel(item);
     if (!ax) return;
@@ -511,7 +535,7 @@ export function featurePick(item: SelItem, additive = true) {
 export function missingInput(d: Feature): string | null {
   switch (d.type) {
     case 'extrude':
-      return d.profiles.length ? null : 'Select a profile to extrude';
+      return d.profiles.length || d.faces?.length ? null : 'Select a profile or a planar face to extrude';
     case 'revolve':
       return !d.profiles.length ? 'Select a profile to revolve' : !d.axis ? 'Select an axis: a sketch line, a straight edge or X / Y / Z' : null;
     case 'loft':

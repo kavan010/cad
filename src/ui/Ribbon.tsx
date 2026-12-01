@@ -26,7 +26,13 @@ function ToolButton({ id, label, active, primary, small }: { id: string; label?:
 /** Tool with a dropdown of alternatives (rectangle / circle / arc / pattern). */
 function SplitTool({ ids, label, activeId }: { ids: string[]; label: string; activeId: string | null }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const [last, setLast] = useState(ids[0]);
+  const openMenu = () => {
+    const r = ref.current?.getBoundingClientRect();
+    if (r) setPos({ x: r.left, y: r.bottom + 2 });
+    setOpen(true);
+  };
   const ref = useRef<HTMLDivElement>(null);
   const current = ids.includes(activeId ?? '') ? activeId! : last;
   const c = cmd(current);
@@ -44,7 +50,7 @@ function SplitTool({ ids, label, activeId }: { ids: string[]; label: string; act
         onClick={() => runCommand(current)}
         onContextMenu={(e) => {
           e.preventDefault();
-          setOpen(true);
+          openMenu();
         }}
       >
         <Icon name={c.icon ?? 'info'} size={20} />
@@ -53,14 +59,16 @@ function SplitTool({ ids, label, activeId }: { ids: string[]; label: string; act
           className="caret"
           onClick={(e) => {
             e.stopPropagation();
-            setOpen(!open);
+            if (open) setOpen(false);
+            else openMenu();
           }}
         >
           <Icon name="chevronDown" size={10} />
         </span>
       </button>
       {open && (
-        <div className="dropdown" style={{ position: 'absolute', top: 50, left: 0 }}>
+        // fixed: the ribbon scrolls horizontally and would clip an absolute menu
+        <div className="dropdown" style={{ position: 'fixed', top: pos?.y ?? 0, left: pos?.x ?? 0, zIndex: 1000 }}>
           {ids.map((id) => {
             const x = cmd(id);
             return (

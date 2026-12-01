@@ -48,6 +48,8 @@ export type BooleanOp = 'new' | 'join' | 'cut' | 'intersect';
 export interface ExtrudeFeature extends FeatureBase {
   type: 'extrude';
   profiles: ProfileRef[];
+  /** Planar body faces extruded directly along their outward normal (Fusion style). */
+  faces?: FaceRef[];
   side: 'one' | 'symmetric' | 'two';
   extent: 'distance' | 'all';
   /** Signed distance along the sketch normal (side 'one'), total length for symmetric. */

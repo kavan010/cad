@@ -544,6 +544,7 @@ export class Viewport {
       if (hit) out.push({ kind: 'face', body: hit.body, index: hit.index, style: 'input' });
     };
     if (d?.type === 'shell') d.faces.forEach(faceHl);
+    if (d?.type === 'extrude') (d.faces ?? []).forEach(faceHl);
     if (d?.type === 'pressPull') faceHl(d.face);
     if (d?.type === 'mirror' || d?.type === 'pattern' || d?.type === 'move') for (const b of d.bodies) out.push({ kind: 'body', body: b, style: 'input' });
     if (d?.type === 'joint') {
@@ -955,6 +956,17 @@ export class Viewport {
             specs.push({ id: 'd2', base, dir: n.clone().negate(), value: d.distance2 });
           }
         }
+      }
+    }
+    if (d?.type === 'extrude' && d.extent === 'distance' && !d.profiles.length && d.faces?.[0]?.n) {
+      const f0 = d.faces[0];
+      const base = toV3(f0.pt);
+      const n = toV3(f0.n!);
+      if (d.side === 'one') specs.push({ id: 'd1', base, dir: n, value: d.distance });
+      else if (d.side === 'symmetric') specs.push({ id: 'sym', base, dir: n, value: Math.abs(d.distance) / 2 });
+      else {
+        specs.push({ id: 'd1', base, dir: n, value: d.distance });
+        specs.push({ id: 'd2', base, dir: n.clone().negate(), value: d.distance2 });
       }
     }
     if (d?.type === 'pressPull' && d.face?.n) {

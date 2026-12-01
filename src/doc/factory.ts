@@ -197,6 +197,7 @@ export function featureDependencies(f: Feature): string[] {
       break;
     case 'extrude':
       f.profiles.forEach((p) => out.add(p.sketch));
+      (f.faces ?? []).forEach((x) => fromName(x.name));
       break;
     case 'fillet':
     case 'chamfer':

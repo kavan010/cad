@@ -173,7 +173,11 @@ export function MiniToolbar() {
     actions.push({ label: 'Extrude', icon: 'extrude', run: () => startFeature('extrude') }, { label: 'Revolve', icon: 'revolve', run: () => startFeature('revolve') });
   if (kinds.has('edge') || kinds.has('face')) {
     if (sel.length === 1 && faceType === 'plane')
-      actions.push({ label: 'Sketch', icon: 'sketch', run: () => beginCreateSketch() }, { label: 'Press Pull', icon: 'pressPull', run: () => startFeature('pressPull') });
+      actions.push(
+        { label: 'Extrude', icon: 'extrude', run: () => startFeature('extrude') },
+        { label: 'Sketch', icon: 'sketch', run: () => beginCreateSketch() },
+        { label: 'Press Pull', icon: 'pressPull', run: () => startFeature('pressPull') },
+      );
     actions.push({ label: 'Fillet', icon: 'fillet', run: () => startFeature('fillet') }, { label: 'Chamfer', icon: 'chamfer', run: () => startFeature('chamfer') });
     if (kinds.size === 1 && kinds.has('face')) actions.push({ label: 'Shell', icon: 'shell', run: () => startFeature('shell') });
   }

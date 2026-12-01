@@ -13,10 +13,11 @@ import {
   namesForSubShape,
   propagateNames,
   resolveEdgeRef,
+  resolveFaceRef,
   type BodyState,
   type NamedInput,
 } from './naming';
-import { buildProfileFace, evaluateSketch, resolvePlane, sketchArrangement, type BuiltFace, type ModelState, type SketchEval } from './model';
+import { buildProfileFace, evaluateSketch, planeOfFace, resolvePlane, sketchArrangement, type BuiltFace, type ModelState, type SketchEval } from './model';
 import { asEdge, asFace, bboxOf, bboxOverlap, explore, oc, Scope, shapeDistance, shapeType, solidsOf, volumeOf } from './occ';
 
 export interface StepOutput {
@@ -221,7 +222,7 @@ export interface ToolSolid {
 
 function extrudeTools(f: ExtrudeFeature, st: ModelState, fid: string, warnings: string[]): ToolSolid[] {
   const O = oc();
-  if (!f.profiles.length) throw new FeatureError('Select at least one profile to extrude');
+  if (!f.profiles.length && !f.faces?.length) throw new FeatureError('Select a profile or a planar face to extrude');
   // extent
   let big = 1000;
   for (const b of st.bodies) {
@@ -250,7 +251,7 @@ function extrudeTools(f: ExtrudeFeature, st: ModelState, fid: string, warnings: 
   if (!Number.isFinite(L) || Math.abs(L) < 1e-6) throw new FeatureError('Extrude distance must not be zero');
 
   const tools: ToolSolid[] = [];
-  const lost = forEachProfileFace(f.profiles, st, start, (built, se, faceNo) => {
+  let lost = forEachProfileFace(f.profiles, st, start, (built, se, faceNo) => {
     const s = new Scope();
     try {
       const v = s.add(new O.gp_Vec(se.frame.n[0] * L, se.frame.n[1] * L, se.frame.n[2] * L));
@@ -261,8 +262,43 @@ function extrudeTools(f: ExtrudeFeature, st: ModelState, fid: string, warnings: 
       s.dispose();
     }
   });
-  if (!tools.length) throw new FeatureError(lost ? 'The selected profile no longer exists in the sketch' : 'Nothing to extrude');
-  if (lost) warnings.push(`${lost} profile(s) could not be found`);
+  // planar body faces extrude along their own outward normal
+  let faceNo = tools.length;
+  for (const ref of f.faces ?? []) {
+    const r = resolveFaceRef(st.bodies, ref);
+    const pl = r && planeOfFace(r.face);
+    if (!r || !pl) {
+      lost++;
+      continue;
+    }
+    const topo = bodyEdges(r.body);
+    const fe = explore(r.face, 'TopAbs_EDGE');
+    const s = new Scope();
+    try {
+      // name side faces after the neighbouring face across each edge (stable)
+      let face: TopoDS_Shape = r.face;
+      let edges = fe.items.map((e, i) => {
+        const ti = topo.edges.indexOf(e);
+        return { edge: e as TopoDS_Edge, key: ti >= 0 ? `${ref.name}>${topo.names[ti]}` : `${ref.name}>e${i}` };
+      });
+      if (Math.abs(start) > 1e-12) {
+        const t = s.add(new O.gp_Trsf());
+        t.SetTranslation(s.add(new O.gp_Vec(pl.n[0] * start, pl.n[1] * start, pl.n[2] * start)));
+        const tr = s.add(new O.BRepBuilderAPI_Transform(r.face, t, true, false));
+        face = s.add(tr.Shape());
+        edges = edges.map((x) => ({ edge: s.add(tr.ModifiedShape(x.edge)) as TopoDS_Edge, key: x.key }));
+      }
+      const v = s.add(new O.gp_Vec(pl.n[0] * L, pl.n[1] * L, pl.n[2] * L));
+      const prism = s.add(new O.BRepPrimAPI_MakePrism(face, v, false, true));
+      if (!prism.IsDone()) throw new FeatureError('Extrusion failed');
+      tools.push(sweptTool(prism as never, prism.Shape(), { face: face as TopoDS_Face, edges }, fid, faceNo++));
+    } finally {
+      s.dispose();
+      fe.dispose();
+    }
+  }
+  if (!tools.length) throw new FeatureError(lost ? 'The selected profile or face no longer exists' : 'Nothing to extrude');
+  if (lost) warnings.push(`${lost} profile(s) or face(s) could not be found`);
   return tools;
 }
 

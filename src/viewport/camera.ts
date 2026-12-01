@@ -161,7 +161,8 @@ export class CameraController {
   orbit(dx: number, dy: number, pivot?: Vector3) {
     this.stopAnim();
     const k = 0.0065;
-    const p = pivot ?? this.target;
+    // copy: the pivot may be the target itself, which is modified below
+    const p = (pivot ?? this.target).clone();
     const right = new Vector3(1, 0, 0).applyQuaternion(this.quat);
     // limit pitch so the eye never passes over the poles
     const dir = this.viewDir();

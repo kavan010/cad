@@ -81,33 +81,64 @@ export function Home() {
         <button className="icon-btn" title="Toggle theme" onClick={() => setPrefs({ theme: theme === 'dark' ? 'light' : 'dark' })}>
           <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
         </button>
-        <button className="btn" onClick={() => runCommand('file.import')}>
-          <Icon name="upload" size={15} /> Open file
-        </button>
-        <button className="btn primary" onClick={() => createNewDocument()}>
-          <Icon name="plus" size={15} /> New design
-        </button>
       </header>
       <main className="home-main">
-        <div className="home-titlerow">
-          <div>
-            <h1>Projects</h1>
-            <p>{offline ? 'Cloud gallery unavailable — showing designs saved in this browser.' : 'Public gallery. Everything you make is saved automatically and visible here.'}</p>
+        <section className="home-hero">
+          <Mark size={40} />
+          <h1>CADGOD</h1>
+          <p>Parametric B-rep CAD in your browser — sketch, constrain, extrude, fillet, export STEP.</p>
+          <div className="home-actions">
+            <button className="btn primary big" onClick={() => createNewDocument()}>
+              <Icon name="plus" size={16} /> New design
+            </button>
+            <button className="btn big" onClick={() => runCommand('file.import')}>
+              <Icon name="upload" size={16} /> Open design file…
+            </button>
           </div>
+          {current && (
+            <button className="resume" onClick={() => setState({ showHome: false })}>
+              <Icon name="chevronLeft" size={14} />
+              <span>
+                Back to <b>{current.name}</b>
+              </span>
+            </button>
+          )}
+        </section>
+        <div className="home-section">Getting started</div>
+        <div className="steps">
+          <div className="step">
+            <b>
+              <Icon name="sketch" size={15} /> 1. Sketch
+            </b>
+            Press <kbd>S</kbd>, pick a plane, then draw with <kbd>L</kbd> line, <kbd>R</kbd> rectangle or <kbd>C</kbd> circle.
+          </div>
+          <div className="step">
+            <b>
+              <Icon name="dimension" size={15} /> 2. Constrain
+            </b>
+            Press <kbd>D</kbd> to dimension. Blue geometry can move; it turns solid when fully constrained.
+          </div>
+          <div className="step">
+            <b>
+              <Icon name="extrude" size={15} /> 3. Extrude
+            </b>
+            Press <kbd>E</kbd>, drag the arrow or type a distance, Enter to confirm. Works on sketch profiles and model faces.
+          </div>
+          <div className="step">
+            <b>
+              <Icon name="fillet" size={15} /> 4. Refine
+            </b>
+            Select edges and press <kbd>F</kbd> to fillet. Double-click any timeline feature to change it later.
+          </div>
+        </div>
+        <div className="home-section row">
+          <span>Recent designs</span>
           <label className="home-search">
             <Icon name="search" size={14} />
-            <input placeholder="Search projects" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
         </div>
-        {current && (
-          <button className="resume" onClick={() => setState({ showHome: false })}>
-            <Icon name="edit" size={14} />
-            <span>
-              Continue editing <b>{current.name}</b>
-            </span>
-            <Icon name="chevronRight" size={14} />
-          </button>
-        )}
+        {offline && <div className="home-note">Showing designs saved in this browser — the shared gallery is not reachable.</div>}
         {cards === null ? (
           <div className="home-grid">
             {[0, 1, 2, 3].map((i) => (
@@ -148,12 +179,8 @@ export function Home() {
           </div>
         ) : (
           <div className="empty-state">
-            <div className="empty-title">{q ? 'No matching projects' : 'No projects yet'}</div>
-            {!q && (
-              <div className="empty-hint">
-                Create a design, press <kbd>S</kbd> to sketch on a plane, draw with <kbd>R</kbd> or <kbd>L</kbd>, then <kbd>E</kbd> to extrude.
-              </div>
-            )}
+            <div className="empty-title">{q ? 'No matching designs' : 'No designs yet'}</div>
+            {!q && <div className="empty-hint">Create one to get started — designs are saved automatically.</div>}
           </div>
         )}
       </main>

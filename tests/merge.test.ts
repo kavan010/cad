@@ -56,4 +56,27 @@ describe('joined bodies merge into one clean solid', () => {
     expect(r.bodies[0].mesh!.faces.length).toBe(6);
     expect(r.bodies[0].mesh!.edges.length).toBe(12);
   });
+
+  it('extrudes a planar body face directly (Fusion style)', () => {
+    const doc = newDocument('f');
+    const s1 = makeSketch(doc, { kind: 'origin', plane: 'XY' });
+    rect(s1.data, 0, 0, 20, 20);
+    doc.features.push(s1);
+    const e1 = makeExtrude(doc, { profiles: prof(s1), distance: 10 });
+    doc.features.push(e1);
+    const e2 = makeExtrude(doc, { profiles: [], faces: [{ name: `${e1.id}/end`, pt: [10, 10, 10] }], distance: 5, op: 'join' });
+    doc.features.push(e2);
+    const s2 = makeSketch(doc, { kind: 'face', face: { name: `${e2.id}/end`, pt: [10, 10, 15] } });
+    doc.features.push(s2);
+    let r = new Regenerator().run({ doc });
+    expect(r.status[e2.id].state).toBe('ok');
+    expect(r.bodies.length).toBe(1);
+    expect(r.bodies[0].volume).toBeCloseTo(6000, 4);
+    expect(r.bodies[0].mesh!.faces.length).toBe(6);
+    expect(r.sketches[s2.id].frame.o[2]).toBeCloseTo(15, 9);
+    e2.distance = -4;
+    e2.op = 'cut';
+    r = new Regenerator().run({ doc });
+    expect(r.bodies[0].volume).toBeCloseTo(2400, 4);
+  });
 });
