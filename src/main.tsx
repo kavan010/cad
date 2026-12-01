@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { kernel } from './engine/kernelClient';
 import { openDocument, scheduleRegen } from './state/doc';
 import { loadDocument } from './state/persist';
+import { cloudLoad } from './state/cloud';
 import { setState } from './state/store';
 import { App } from './ui/App';
 
@@ -23,10 +24,11 @@ kernel()
 
 async function restore() {
   const params = new URLSearchParams(location.search);
-  const id = params.get('doc') ?? localStorage.getItem('cadgod.lastDoc');
-  if (id && params.get('home') === null) {
-    const d = await loadDocument(id).catch(() => null);
-    if (d) openDocument(d);
+  // shared link: ?p=<project id> opens that project from the public gallery
+  const shared = params.get('p');
+  if (shared) {
+    const d = (await cloudLoad(shared)) ?? (await loadDocument(shared).catch(() => null));
+    if (d) return openDocument(d);
   }
 }
 

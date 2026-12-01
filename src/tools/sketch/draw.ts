@@ -1,6 +1,6 @@
 import { add2, dist2, norm2, scale2, sub2, wrap2Pi, wrapPi, type V2 } from '../../core/math';
 import { addArc, addCircle, addConstraint, addDimension, addLine, addPoint, addSpline } from '../../sketch/edit';
-import { inferHV, inferPerp, snapConstraint, type CandidateConstraint, type Snap } from '../../sketch/infer';
+import { inferHV, inferPerp, snapConstraint, type CandidateConstraint, type CandidateList, type Snap } from '../../sketch/infer';
 import { tangentSign } from '../../sketch/ops';
 import { interpolateSpline } from '../../sketch/spline';
 import { AXIS_X_ID } from '../../sketch/types';
@@ -98,7 +98,7 @@ export class LineTool extends SketchTool {
       firstPt = chain?.first ?? l.p1;
       const structural: CandidateConstraint[] = [];
       if (chain) structural.push({ type: 'coincident', refs: [chain.lastEnd, l.p1] });
-      const inferred: (CandidateConstraint | null)[] = [];
+      const inferred: CandidateList = [];
       if (!chain) inferred.push(snapConstraint(s.snap, l.p1));
       inferred.push(snapConstraint(c.snap, l.p2));
       if (c.hv) inferred.push({ type: c.hv, refs: [l.id] });
@@ -238,7 +238,7 @@ export class RectTool extends SketchTool {
       const structural: CandidateConstraint[] = [];
       for (let i = 0; i < 4; i++) structural.push({ type: 'coincident', refs: [L[i].p2, L[(i + 1) % 4].p1] });
       structural.push({ type: 'horizontal', refs: [L[0].id] }, { type: 'horizontal', refs: [L[2].id] }, { type: 'vertical', refs: [L[1].id] }, { type: 'vertical', refs: [L[3].id] });
-      const inferred: (CandidateConstraint | null)[] = [];
+      const inferred: CandidateList = [];
       if (centered) {
         const diag = addLine(sk, P[0], P[2], true);
         const cp = addPoint(sk, a.p);
@@ -332,7 +332,7 @@ export class CircleTool extends SketchTool {
     const lockD = this.lockD;
     this.host.commit('Circle', (sk) => {
       const ci = addCircle(sk, c.p, r);
-      const inferred: (CandidateConstraint | null)[] = [snapConstraint(c.snap, ci.c)];
+      const inferred: CandidateList = [snapConstraint(c.snap, ci.c)];
       if (lockD === null && rim.snap?.id && (rim.snap.kind === 'point' || rim.snap.kind === 'center')) inferred.push({ type: 'pointOnCurve', refs: [rim.snap.id, ci.id] });
       this.constrain(sk, [], inferred);
       if (lockD !== null) addDimension(sk, 'diameter', [ci.id], { value: lockD });
@@ -777,7 +777,7 @@ export class SlotTool extends SketchTool {
       addConstraint(sk, 'tangent', [bot.id, arcA.id], { sign: tangentSign(sk, bot.id, arcA.id) });
       addConstraint(sk, 'tangent', [bot.id, arcB.id], { sign: tangentSign(sk, bot.id, arcB.id) });
       addConstraint(sk, 'equal', [arcA.id, arcB.id]);
-      const inferred: (CandidateConstraint | null)[] = [snapConstraint(c1.snap, cl.p1), snapConstraint(c2.snap, cl.p2)];
+      const inferred: CandidateList = [snapConstraint(c1.snap, cl.p1), snapConstraint(c2.snap, cl.p2)];
       if (Math.abs(Math.sin(g.th)) < 1e-9) inferred.push({ type: 'horizontal', refs: [cl.id] });
       else if (Math.abs(Math.cos(g.th)) < 1e-9) inferred.push({ type: 'vertical', refs: [cl.id] });
       this.constrain(sk, [], inferred);

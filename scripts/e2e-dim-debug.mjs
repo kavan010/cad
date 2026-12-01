@@ -6,7 +6,7 @@ const logs = [];
 page.on('console', (m) => { if (!['timeStamp', 'debug', 'info'].includes(m.type())) logs.push(`[${m.type()}] ${m.text()}`); });
 page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}\n${e.stack ?? ''}`));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-await page.goto('http://localhost:5173/?home', { waitUntil: 'load' });
+await page.goto('http://localhost:5173/?local', { waitUntil: 'load' });
 await sleep(800);
 await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('New design'))?.click());
 await page.waitForFunction(() => window.__cadgod?.getState().kernelState === 'ready', { timeout: 60000 });

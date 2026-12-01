@@ -9,7 +9,7 @@ page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warn') log
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const G = (fn, ...a) => page.evaluate(fn, ...a);
 const toPage = (p) => G((p) => { const vp = window.__cadgod.vp; const r = vp.canvas.getBoundingClientRect(); const V = vp.cam.target.constructor; const q = vp.cam.project(new V(p[0], p[1], p[2])); return [r.left + q.x, r.top + q.y]; }, p);
-await page.goto('http://localhost:5173/?home', { waitUntil: 'load' });
+await page.goto('http://localhost:5173/?local', { waitUntil: 'load' });
 await sleep(700);
 await G(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('New design'))?.click());
 await page.waitForFunction(() => window.__cadgod?.getState().kernelState === 'ready', { timeout: 60000 });

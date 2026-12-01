@@ -30,7 +30,10 @@ float lineMask(vec2 p, float s, float w) {
   vec2 c = p / s;
   vec2 d = fwidth(c);
   vec2 g = abs(fract(c - 0.5) - 0.5) / (d * w);
-  return 1.0 - min(min(g.x, g.y), 1.0);
+  float l = 1.0 - min(min(g.x, g.y), 1.0);
+  // lines denser than a few pixels (grazing angles) fade out instead of aliasing
+  float dens = max(d.x, d.y);
+  return l * (1.0 - smoothstep(0.12, 0.35, dens));
 }
 void main() {
   float minor = lineMask(vP, uMinor, 1.0) * uMinorAlpha;
@@ -38,12 +41,12 @@ void main() {
   vec2 d = fwidth(vP);
   float ax = (1.0 - min(abs(vP.y) / (d.y * 1.3), 1.0)) * uAxes;
   float ay = (1.0 - min(abs(vP.x) / (d.x * 1.3), 1.0)) * uAxes;
-  vec4 col = vec4(uMinorColor, minor * 0.55);
-  col = mix(col, vec4(uMajorColor, 0.9), major);
+  vec4 col = vec4(uMinorColor, minor * 0.5);
+  col = mix(col, vec4(uMajorColor, 0.75), major);
   col = mix(col, vec4(uXColor, 1.0), ax);
   col = mix(col, vec4(uYColor, 1.0), ay);
   float r = length(vP - uCenter) / uExtent;
-  col.a *= (1.0 - smoothstep(0.35, 0.95, r)) * uOpacity;
+  col.a *= (1.0 - smoothstep(0.25, 0.85, r)) * uOpacity;
   if (col.a < 0.004) discard;
   gl_FragColor = col;
 }`;
@@ -83,8 +86,8 @@ export class Grid {
 
   setTheme(dark: boolean) {
     const u = this.mat.uniforms;
-    (u.uMinorColor.value as Color).set(dark ? 0x3b4048 : 0xc9ced6);
-    (u.uMajorColor.value as Color).set(dark ? 0x535a64 : 0xa9b0ba);
+    (u.uMinorColor.value as Color).set(dark ? 0x3b4048 : 0xd3d8de);
+    (u.uMajorColor.value as Color).set(dark ? 0x4f5660 : 0xb9c0c8);
     (u.uXColor.value as Color).set(dark ? 0xd9534f : 0xd23f3a);
     (u.uYColor.value as Color).set(dark ? 0x4caf50 : 0x2e9a41);
   }
@@ -119,7 +122,7 @@ export class Grid {
     t.addScaledVector(n, -dn);
     const local = { x: t.clone().sub(o).dot(x), y: t.clone().sub(o).dot(y) };
     const wpp = cam.worldPerPixel(t);
-    const minRaw = wpp * 14;
+    const minRaw = wpp * 18;
     const minor = Math.pow(10, Math.ceil(Math.log10(minRaw)));
     const major = minor * 10;
     const minorPx = minor / wpp;
@@ -127,7 +130,7 @@ export class Grid {
     u.uMinor.value = minor;
     u.uMajor.value = major;
     u.uMinorAlpha.value = Math.min(1, Math.max(0, (minorPx - 14) / 30));
-    const extent = Math.max(cam.distance * 3.5, cam.sceneRadius * 3, major * 4);
+    const extent = Math.max(cam.distance * 2.6, cam.sceneRadius * 3, major * 4);
     u.uExtent.value = extent;
     u.uCenter.value = { x: Math.round(local.x / major) * major, y: Math.round(local.y / major) * major };
     // fade out when viewing the plane edge-on

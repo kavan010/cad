@@ -1,7 +1,7 @@
 import type { Frame, V2 } from '../../core/math';
 import { evaluate, formatAngle, formatLength, type LengthUnit } from '../../core/units';
 import { newId } from '../../sketch/edit';
-import { addConstraintsSafe, snapPoint, type CandidateConstraint, type Snap } from '../../sketch/infer';
+import { addConstraintsSafe, snapPoint, type CandidateList, type Snap } from '../../sketch/infer';
 import type { SketchData } from '../../sketch/types';
 import type { SketchCommitOptions } from '../../state/sketch';
 import type { SketchToolId } from '../../state/store';
@@ -72,7 +72,7 @@ export abstract class SketchTool {
   }
 
   protected snap(e: SkPtr, exclude?: ReadonlySet<string>): Snap {
-    return snapPoint(this.host.data(), e.raw, 9 * e.wpp, { exclude, grid: this.host.gridStep() });
+    return snapPoint(this.host.data(), e.raw, 10 * e.wpp, { exclude, grid: this.host.gridStep() });
   }
 
   protected fmtLen(v: number) {
@@ -107,7 +107,7 @@ export abstract class SketchTool {
   }
 
   /** Add inferred constraints (only when auto-constrain is on), plus structural ones. */
-  protected constrain(sk: SketchData, structural: (CandidateConstraint | null)[], inferred: (CandidateConstraint | null)[]) {
+  protected constrain(sk: SketchData, structural: CandidateList, inferred: CandidateList) {
     const list = [...structural, ...(this.host.autoConstrain() ? inferred : [])];
     return addConstraintsSafe(sk, list, (s) => newId(s, 'k'));
   }

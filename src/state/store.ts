@@ -157,6 +157,8 @@ export interface AppState {
   past: HistEntry[];
   future: HistEntry[];
   saveState: 'saved' | 'saving' | 'dirty' | 'error';
+  /** Public gallery sync: 'synced' | 'syncing' | 'offline' (stored only in this browser). */
+  cloudState: 'synced' | 'syncing' | 'offline';
   kernelState: 'loading' | 'ready' | 'error';
   kernelMessage: string;
   regen: RegenView | null;
@@ -216,6 +218,7 @@ export const store = createStore<AppState>()(() => ({
   past: [],
   future: [],
   saveState: 'saved',
+  cloudState: 'synced',
   kernelState: 'loading',
   kernelMessage: 'Loading geometry kernel…',
   regen: null,

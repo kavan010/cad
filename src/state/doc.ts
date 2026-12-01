@@ -4,6 +4,7 @@ import { newDocument } from '../doc/factory';
 import { activeCount, type CadDocument, type SketchFeature } from '../doc/types';
 import type { RegenRequest } from '../kernel/protocol';
 import { saveDocument } from './persist';
+import { cloudSave } from './cloud';
 import { getState, setState, toast, type BodyView, type RegenView } from './store';
 
 // ---------------------------------------------------------------------------
@@ -257,10 +258,37 @@ export async function saveNow(): Promise<void> {
     await saveDocument(s.doc, thumb);
     if (getState().doc === s.doc) setState({ saveState: 'saved' });
     else setState({ saveState: 'dirty' });
+    scheduleCloudSync(s.doc, thumb);
   } catch (e) {
     setState({ saveState: 'error' });
     toast(`Could not save: ${e instanceof Error ? e.message : e}`, 'error', 6000);
   }
+}
+
+// ---------- public gallery sync (throttled) ----------
+
+let cloudTimer: ReturnType<typeof setTimeout> | null = null;
+let cloudPending: { doc: CadDocument; thumb?: string } | null = null;
+let cloudRunning = false;
+
+function scheduleCloudSync(doc: CadDocument, thumb?: string) {
+  cloudPending = { doc, thumb: thumb ?? cloudPending?.thumb };
+  if (cloudTimer || cloudRunning) return;
+  cloudTimer = setTimeout(flushCloud, 1500);
+}
+
+export async function flushCloud(): Promise<void> {
+  if (cloudTimer) clearTimeout(cloudTimer);
+  cloudTimer = null;
+  const job = cloudPending;
+  if (!job || cloudRunning) return;
+  cloudPending = null;
+  cloudRunning = true;
+  setState({ cloudState: 'syncing' });
+  const ok = await cloudSave(job.doc, job.thumb);
+  cloudRunning = false;
+  setState({ cloudState: ok ? 'synced' : 'offline' });
+  if (cloudPending) cloudTimer = setTimeout(flushCloud, 1500);
 }
 
 // ---------- lifecycle ----------
@@ -285,6 +313,7 @@ export function openDocument(doc: CadDocument) {
   scheduleRegen();
   try {
     localStorage.setItem('cadgod.lastDoc', doc.id);
+    history.replaceState(null, '', `?p=${doc.id}`);
   } catch {
     /* ignore */
   }
@@ -304,7 +333,13 @@ function nextUntitled() {
 
 export async function closeDocument() {
   await saveNow();
-  setState({ showHome: true });
+  await flushCloud();
+  setState({ showHome: true, feature: null, sketch: null, mode: { kind: 'model' }, selection: [], hover: null });
+  try {
+    history.replaceState(null, '', location.pathname);
+  } catch {
+    /* ignore */
+  }
 }
 
 export function activeFeatureCount(): number {

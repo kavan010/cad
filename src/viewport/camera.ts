@@ -165,14 +165,15 @@ export class CameraController {
     const right = new Vector3(1, 0, 0).applyQuaternion(this.quat);
     // limit pitch so the eye never passes over the poles
     const dir = this.viewDir();
+    // Elevation of the eye above the XY plane. Rotating the camera by +a about
+    // its own right axis LOWERS the eye by a, so the rotation is -delta.
     const elev = Math.asin(Math.max(-1, Math.min(1, dir.z)));
-    let pitch = -dy * k;
-    const maxE = Math.PI / 2 - 1e-4;
-    if (elev - pitch > maxE) pitch = elev - maxE;
-    if (elev - pitch < -maxE) pitch = elev + maxE;
+    const maxE = Math.PI / 2 - 1e-3;
+    // grab metaphor: dragging down reveals more of the top
+    const delta = Math.max(-maxE - elev, Math.min(maxE - elev, dy * k));
     const up = new Vector3(0, 1, 0).applyQuaternion(this.quat);
-    const yawAxis = up.z >= 0 ? Z : Z.clone().negate();
-    const q = new Quaternion().setFromAxisAngle(yawAxis, -dx * k).multiply(new Quaternion().setFromAxisAngle(right, -pitch));
+    const yawAxis = up.z >= -1e-6 ? Z : Z.clone().negate();
+    const q = new Quaternion().setFromAxisAngle(yawAxis, -dx * k).multiply(new Quaternion().setFromAxisAngle(right, -delta));
     const eye = this.target.clone().addScaledVector(dir, this.distance);
     eye.sub(p).applyQuaternion(q).add(p);
     this.target.sub(p).applyQuaternion(q).add(p);

@@ -8,7 +8,7 @@ page.on('console', (m) => { if (!['timeStamp', 'debug', 'info'].includes(m.type(
 page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const G = (fn, ...a) => page.evaluate(fn, ...a);
-await page.goto('http://localhost:5173/?home', { waitUntil: 'load' });
+await page.goto('http://localhost:5173/?local', { waitUntil: 'load' });
 await sleep(800);
 await G(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('New design'))?.click());
 await page.waitForFunction(() => window.__cadgod?.getState().kernelState === 'ready', { timeout: 60000 });
@@ -33,7 +33,7 @@ console.log('panel (in):', unitsText.slice(0, 160));
 await G(async () => (await import('/src/state/doc.ts')).saveNow());
 await sleep(500);
 // reload: the last design is restored and regenerated
-await page.goto('http://localhost:5173/', { waitUntil: 'load' });
+await page.goto('http://localhost:5173/?local', { waitUntil: 'load' });
 await page.waitForFunction(() => window.__cadgod?.getState().regen?.bodies.length > 0, { timeout: 60000 }).catch(() => logs.push('no bodies after reload'));
 await sleep(800);
 console.log('restored:', JSON.stringify(await G(() => { const s = window.__cadgod.getState(); return { name: s.doc?.name, units: s.doc?.units, bodies: s.regen?.bodies.map((b) => Math.round(b.volume)) }; })));

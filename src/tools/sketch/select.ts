@@ -1,5 +1,6 @@
 import { add2, cross2, dist2, dot2, norm2, sub2, type V2 } from '../../core/math';
-import { captureSigns, pointPos } from '../../sketch/edit';
+import { captureSigns, coincidentGroup, pointPos } from '../../sketch/edit';
+import { snapConstraint, snapPoint, type Snap } from '../../sketch/infer';
 import { resolveConstraint, CONSTRAINT_HELP } from '../../sketch/constraintRules';
 import { dimensionGeometry, labelOffsetFor } from '../../sketch/dimgeom';
 import { curveFromEntity, sampleCurve } from '../../sketch/geom';
@@ -21,7 +22,7 @@ const empty = (): SketchPreview => ({ curves: [], points: [], guides: [] });
 // ---------- select / drag ----------
 
 type DragMode =
-  | { kind: 'points'; ids: string[]; start: V2; origin: Map<string, V2> }
+  | { kind: 'points'; ids: string[]; start: V2; origin: Map<string, V2>; single: string | null; snap: Snap | null }
   | { kind: 'radius'; id: string; center: V2 }
   | { kind: 'box'; start: [number, number]; cur: [number, number] };
 
@@ -97,7 +98,8 @@ export class SelectTool extends SketchTool {
     const origin = new Map<string, V2>();
     for (const p of pts) origin.set(p, pointPos(d, p));
     sketchDragBegin();
-    this.drag = { kind: 'points', ids: [...pts], start: e.raw, origin };
+    const single = pts.size === 1 && d.entities[pk.id]?.type === 'point' ? pk.id : null;
+    this.drag = { kind: 'points', ids: [...pts], start: e.raw, origin, single, snap: null };
   }
 
   private updateDrag(e: SkPtr) {
@@ -113,8 +115,18 @@ export class SelectTool extends SketchTool {
     }
     const delta = sub2(e.raw, dr.start);
     let pts = dr.ids.map((id) => ({ id, to: add2(dr.origin.get(id)!, delta) }));
-    const g = this.host.gridStep();
-    if (g && pts.length === 1) pts = [{ id: pts[0].id, to: [Math.round(pts[0].to[0] / g) * g, Math.round(pts[0].to[1] / g) * g] }];
+    dr.snap = null;
+    if (dr.single) {
+      // a single dragged point snaps onto other geometry and connects on drop
+      const d = this.host.data();
+      const own = (d.entities[dr.single] as { owner?: string }).owner;
+      const exclude = new Set([...coincidentGroup(d, dr.single), ...(own ? [own] : [])]);
+      const sn = snapPoint(d, pts[0].to, 10 * e.wpp, { exclude, grid: this.host.gridStep(), align: false });
+      if (sn.kind !== 'free') {
+        pts = [{ id: dr.single, to: sn.p }];
+        if (sn.id) dr.snap = sn;
+      }
+    }
     sketchDragTo(pts);
   }
 
@@ -127,6 +139,9 @@ export class SelectTool extends SketchTool {
       this.box = null;
     } else if (dr) {
       sketchDragEnd(dr.kind === 'radius' ? 'Resize' : 'Move');
+      if (dr.kind === 'points' && dr.single && dr.snap) {
+        for (const c of [snapConstraint(dr.snap, dr.single)].flat()) if (c) tryAddConstraint(c.type, c.refs, c.extra, true);
+      }
     } else if (this.press && !this.press.pick && !(e.shift || e.ctrl)) {
       this.host.setSelection([]);
     }
@@ -159,6 +174,12 @@ export class SelectTool extends SketchTool {
 
   get dragging() {
     return !!this.drag && this.drag.kind !== 'box';
+  }
+
+  preview(): SketchPreview | null {
+    const dr = this.drag;
+    if (dr?.kind === 'points' && dr.snap) return { curves: [], points: [], guides: [], snap: { p: dr.snap.p, kind: dr.snap.kind } };
+    return null;
   }
 
   /** Right click opens the context menu for the current selection. */

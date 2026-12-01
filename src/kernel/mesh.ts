@@ -132,13 +132,22 @@ export function meshBody(b: BodyState): BodyMesh {
     return { name: b.faceNames[i] ?? `?${i}`, start: g?.start ?? 0, count: g?.count ?? 0, ...faceMeta(asFace(f)) };
   });
   const eg = matchGroups(raw.lineGroups, topo.edges);
-  const edges: EdgeInfo[] = topo.edges.items.map((e, i) => {
+  // Seam edges (both sides on the same face: cylinder/sphere seams) are not
+  // shown or pickable, like in Fusion / SolidWorks. Rebuild a compact buffer.
+  const lineOut: number[] = [];
+  const ranges = topo.edges.items.map((_e, i) => {
     const g = eg[i];
+    if (!g || topo.adj[i].length < 2) return { start: 0, count: 0 };
+    const start = lineOut.length / 3;
+    for (let k = g.start * 3; k < (g.start + g.count) * 3; k++) lineOut.push(raw.lines[k]);
+    return { start, count: g.count };
+  });
+  const edges: EdgeInfo[] = topo.edges.items.map((e, i) => {
     const edge = asEdge(e);
     return {
       name: topo.names[i],
-      start: g?.start ?? 0,
-      count: g?.count ?? 0,
+      start: ranges[i].start,
+      count: ranges[i].count,
       length: edgeLength(edge),
       mid: edgeMid(edge),
       curve: edgeCurveInfo(edge),
@@ -158,7 +167,7 @@ export function meshBody(b: BodyState): BodyMesh {
     normals: raw.normals,
     indices: raw.indices,
     faces: faceInfos,
-    edgePositions: raw.lines,
+    edgePositions: Float32Array.from(lineOut),
     edges,
     vertices,
   };

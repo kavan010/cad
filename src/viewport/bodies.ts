@@ -7,6 +7,7 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   Points,
   PointsMaterial,
@@ -41,8 +42,8 @@ export interface Theme {
 }
 
 export const THEMES: Record<'dark' | 'light', Theme> = {
-  dark: { dark: true, body: 0x9ba3ad, edge: 0x111317, select: 0xff9b2f, hover: 0x6fb2ff, input: 0x3d8bfd, error: 0xff5c5c },
-  light: { dark: false, body: 0xb3bac3, edge: 0x24282e, select: 0xf08a00, hover: 0x2f7fe6, input: 0x2f7fe6, error: 0xd62f2f },
+  dark: { dark: true, body: 0xa7aeb7, edge: 0x1a1d21, select: 0xff9b2f, hover: 0x6fb2ff, input: 0x3d8bfd, error: 0xff5c5c },
+  light: { dark: false, body: 0xa9b0b9, edge: 0x30353b, select: 0xf08a00, hover: 0x2f7fe6, input: 0x2f7fe6, error: 0xd62f2f },
 };
 
 interface BodyObj {
@@ -53,7 +54,7 @@ interface BodyObj {
   faces: Mesh;
   edges: LineSegments2;
   edgeMat: LineMaterial;
-  faceMat: MeshStandardMaterial;
+  faceMat: MeshPhysicalMaterial;
   pickFaces: Mesh;
   pickEdges: LineSegments2;
   pickVerts: Points;
@@ -123,11 +124,14 @@ export class BodyLayer {
     geom.setIndex(new BufferAttribute(m.indices, 1));
     geom.setAttribute('pickId', new Float32BufferAttribute(new Float32Array(m.positions.length / 3), 1));
     geom.computeBoundingSphere();
-    const faceMat = new MeshStandardMaterial({
+    // satin aluminium: soft studio reflections, gentle clear coat
+    const faceMat = new MeshPhysicalMaterial({
       color: b.color ?? this.theme.body,
-      metalness: 0.18,
-      roughness: 0.48,
-      envMapIntensity: 0.8,
+      metalness: 0.08,
+      roughness: 0.42,
+      clearcoat: 0.4,
+      clearcoatRoughness: 0.18,
+      envMapIntensity: 0.6,
       side: DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: 1,

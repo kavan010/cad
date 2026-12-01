@@ -20,7 +20,7 @@ const typeIn = async (t) => { await page.keyboard.type(t, { delay: 25 }); await 
 const drag = async (a, b) => { await page.mouse.move(a[0], a[1], { steps: 3 }); await page.mouse.down(); await sleep(50); for (let i = 1; i <= 10; i++) { await page.mouse.move(a[0] + (b[0] - a[0]) * i / 10, a[1] + (b[1] - a[1]) * i / 10); await sleep(16); } await page.mouse.up(); await sleep(250); };
 const sketchInfo = () => G(() => { const s = window.__cadgod.getState(); const d = s.doc.features.find((f) => f.id === s.sketch?.id)?.data; return { dof: s.sketch?.analysis?.dof, ok: s.sketch?.analysis?.ok, sel: s.sketch?.selection, cons: d ? Object.values(d.constraints).map((c) => c.type) : null }; });
 
-await page.goto('http://localhost:5173/?home', { waitUntil: 'load' });
+await page.goto('http://localhost:5173/?local', { waitUntil: 'load' });
 await sleep(800);
 await G(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('New design'))?.click());
 await page.waitForFunction(() => window.__cadgod?.getState().kernelState === 'ready', { timeout: 60000 });

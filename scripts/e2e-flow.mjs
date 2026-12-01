@@ -36,7 +36,7 @@ const click = async (xy, opts = {}) => { await page.mouse.move(xy[0], xy[1], { s
 const key = async (k) => { await page.keyboard.press(k); await sleep(150); };
 const type = async (t) => { await page.keyboard.type(t, { delay: 30 }); await sleep(100); };
 
-await page.goto('http://localhost:5173/?home', { waitUntil: 'load' });
+await page.goto('http://localhost:5173/?local', { waitUntil: 'load' });
 await sleep(800);
 await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('New design'))?.click());
 await page.waitForFunction(() => window.__cadgod?.getState().kernelState === 'ready', { timeout: 60000 });

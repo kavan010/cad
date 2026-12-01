@@ -1,18 +1,20 @@
 import { current, isDraft } from 'immer';
 import type { V2 } from '../core/math';
-import { closestPointOnCurve, curveFromEntity, type Curve2 } from './geom';
+import { closestPointOnCurve, curveFromEntity, intersectCurves, type Curve2 } from './geom';
 import { solveSketch } from './solver';
 import { AXIS_X_ID, AXIS_Y_ID, type ConstraintType, type SketchData, type SkConstraint } from './types';
 
 // Snapping and automatic constraint inference while drawing.
 
-export type SnapKind = 'point' | 'center' | 'midpoint' | 'curve' | 'align' | 'grid' | 'free';
+export type SnapKind = 'point' | 'center' | 'midpoint' | 'intersection' | 'curve' | 'align' | 'grid' | 'free';
 
 export interface Snap {
   p: V2;
   kind: SnapKind;
   /** Snapped entity: point id (point/center), line id (midpoint), curve id (curve). */
   id?: string;
+  /** Second curve for intersection snaps. */
+  id2?: string;
   guides: [V2, V2][];
 }
 
@@ -24,10 +26,12 @@ export interface SnapOptions {
 }
 
 /** Find the best snap for a cursor position (tol in sketch units). */
-export function snapPoint(sk: SketchData, raw: V2, tol: number, opts: SnapOptions = {}): Snap {
+export function snapPoint(sk: SketchData, raw: V2, tolIn: number, opts: SnapOptions = {}): Snap {
   const ex = opts.exclude;
   let best: Snap | null = null;
-  let bestD = tol;
+  // points are the most useful snap target: give them a generous radius
+  const tol = tolIn;
+  let bestD = tol * 1.35;
   // 1. points
   for (const e of Object.values(sk.entities)) {
     if (e.type !== 'point' || e.hidden || ex?.has(e.id)) continue;
@@ -54,7 +58,30 @@ export function snapPoint(sk: SketchData, raw: V2, tol: number, opts: SnapOption
     }
   }
   if (best) return best;
-  // 3. curves (axes as infinite lines)
+  // 3. intersections of nearby curves
+  if (opts.curves !== false) {
+    const near: Curve2[] = [];
+    for (const e of Object.values(sk.entities)) {
+      if (e.type === 'point' || ex?.has(e.id)) continue;
+      let c: Curve2 | null;
+      if (e.id === AXIS_X_ID) c = { kind: 'line', id: e.id, a: [raw[0] - tol * 50, 0], b: [raw[0] + tol * 50, 0] };
+      else if (e.id === AXIS_Y_ID) c = { kind: 'line', id: e.id, a: [0, raw[1] - tol * 50], b: [0, raw[1] + tol * 50] };
+      else c = curveFromEntity(sk, e.id);
+      if (c && closestPointOnCurve(c, raw).d < tol * 1.5) near.push(c);
+    }
+    let bi = tol;
+    for (let i = 0; i < near.length; i++)
+      for (let j = i + 1; j < near.length; j++)
+        for (const h of intersectCurves(near[i], near[j], 1e-7)) {
+          const d = Math.hypot(h.p[0] - raw[0], h.p[1] - raw[1]);
+          if (d < bi) {
+            bi = d;
+            best = { p: h.p, kind: 'intersection', id: near[i].id, id2: near[j].id, guides: [] };
+          }
+        }
+    if (best) return best;
+  }
+  // 4. curves (axes as infinite lines)
   if (opts.curves !== false) {
     for (const e of Object.values(sk.entities)) {
       if (e.type === 'point' || ex?.has(e.id)) continue;
@@ -122,10 +149,15 @@ export interface CandidateConstraint {
   extra?: Partial<SkConstraint>;
 }
 
-/** Constraint implied by snapping a newly created point. */
-export function snapConstraint(snap: Snap | null | undefined, newPoint: string): CandidateConstraint | null {
+/** Constraint(s) implied by snapping a newly created point. */
+export function snapConstraint(snap: Snap | null | undefined, newPoint: string): CandidateConstraint | CandidateConstraint[] | null {
   if (!snap || !snap.id) return null;
   switch (snap.kind) {
+    case 'intersection':
+      return [
+        { type: 'pointOnCurve', refs: [newPoint, snap.id] },
+        ...(snap.id2 ? [{ type: 'pointOnCurve' as const, refs: [newPoint, snap.id2] }] : []),
+      ];
     case 'point':
     case 'center':
       return { type: 'coincident', refs: [snap.id, newPoint] };
@@ -169,8 +201,10 @@ export function inferPerp(a: V2, b: V2, prevDir: V2 | null, tolDeg = 3): { p: V2
  * Add candidate constraints one by one, keeping only those that remove
  * degrees of freedom without conflicting. Works on immer drafts.
  */
-export function addConstraintsSafe(sk: SketchData, cands: (CandidateConstraint | null | undefined)[], newId: (sk: SketchData) => string): string[] {
-  const list = cands.filter((c): c is CandidateConstraint => !!c && c.refs.every((r) => !!sk.entities[r]));
+export type CandidateList = (CandidateConstraint | CandidateConstraint[] | null | undefined)[];
+
+export function addConstraintsSafe(sk: SketchData, cands: CandidateList, newId: (sk: SketchData) => string): string[] {
+  const list = cands.flat().filter((c): c is CandidateConstraint => !!c && c.refs.every((r) => !!sk.entities[r]));
   if (!list.length) return [];
   const plain: SketchData = isDraft(sk) ? current(sk) : JSON.parse(JSON.stringify(sk));
   const work: SketchData = { ...plain, constraints: { ...plain.constraints } };

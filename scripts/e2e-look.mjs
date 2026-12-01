@@ -1,0 +1,47 @@
+// Look-dev harness: builds a part with flats, fillets, a hole and a boss; shots in both themes.
+import puppeteer from 'puppeteer-core';
+const OUT = process.env.SHOTS; const TAG = process.env.TAG ?? 'look';
+const browser = await puppeteer.launch({ browser: 'firefox', executablePath: '/usr/bin/firefox', headless: true, args: ['--width=1600', '--height=1000'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1600, height: 1000 });
+const logs = [];
+page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+page.on('console', (m) => { if (m.type() === 'error') logs.push(`[error] ${m.text()}`); });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const G = (fn, ...a) => page.evaluate(fn, ...a);
+await page.goto('http://localhost:5173/?local', { waitUntil: 'load' });
+await sleep(600);
+await G(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('New design'))?.click());
+await page.waitForFunction(() => window.__cadgod?.getState().kernelState === 'ready', { timeout: 60000 });
+await G(async () => {
+  const sk = await import('/src/state/sketch.ts'); const edit = await import('/src/sketch/edit.ts');
+  const fe = await import('/src/state/feature.ts'); const { arrangementOf } = await import('/src/state/regions.ts');
+  const { getState, setState } = window.__cadgod;
+  const extrudeAll = async (dist, op) => { const f = getState().doc.features[getState().doc.features.length - 1]; const regs = arrangementOf(f.data).regions; setState({ selection: regs.map((r) => ({ kind: 'profile', sketch: f.id, region: r.index, point: r.pt })) }); fe.startFeature('extrude'); fe.updateDraft((d) => { d.distance = dist; if (op) d.op = op; }); await new Promise((r) => setTimeout(r, 900)); fe.okFeature(); await new Promise((r) => setTimeout(r, 900)); };
+  sk.createSketch({ kind: 'origin', plane: 'XY' });
+  sk.sketchCommit('base', (d) => { const a = edit.addLine(d,[-40,-25],[40,-25]), b = edit.addLine(d,[40,-25],[40,25]), c = edit.addLine(d,[40,25],[-40,25]), e = edit.addLine(d,[-40,25],[-40,-25]); [[a,b],[b,c],[c,e],[e,a]].forEach(([x,y]) => edit.addConstraint(d,'coincident',[x.p2,y.p1])); edit.addCircle(d, [-22, 0], 7); });
+  sk.finishSketch();
+  { const f = getState().doc.features[0]; const r = arrangementOf(f.data).regions.find((x) => x.holes.length); setState({ selection: [{ kind: 'profile', sketch: f.id, region: r.index, point: r.pt }] }); fe.startFeature('extrude'); fe.updateDraft((d) => { d.distance = 14; }); await new Promise((r) => setTimeout(r, 900)); fe.okFeature(); await new Promise((r) => setTimeout(r, 1000)); }
+  const top = getState().regen.bodies[0].mesh.faces.find((x) => x.normal && x.normal[2] > 0.9);
+  sk.createSketch({ kind: 'face', face: { name: top.name, pt: top.center } });
+  sk.sketchCommit('boss', (d) => { edit.addCircle(d, [18, 0], 13); });
+  sk.finishSketch();
+  await extrudeAll(16, 'join');
+  const b = getState().regen.bodies[0];
+  const edges = b.mesh.edges.filter((e) => e.curve.type === 'line' && Math.abs(e.mid[2] - 7) < 1e-6).map((e) => ({ faces: e.name.split('|'), mid: e.mid }));
+  setState({ selection: [] });
+  fe.startFeature('fillet'); fe.updateDraft((d) => { d.edges = edges; d.radius = 6; }); await new Promise((r) => setTimeout(r, 1200)); fe.okFeature();
+  await new Promise((r) => setTimeout(r, 1200));
+  const b2 = getState().regen.bodies[0];
+  const topEdges = b2.mesh.edges.filter((e) => Math.abs(e.mid[2] - 30) < 1e-6).map((e) => ({ faces: e.name.split('|'), mid: e.mid }));
+  fe.startFeature('fillet'); fe.updateDraft((d) => { d.edges = topEdges; d.radius = 2; }); await new Promise((r) => setTimeout(r, 1200)); fe.okFeature();
+});
+await sleep(1500);
+console.log('status', JSON.stringify(await G(() => { const s = window.__cadgod.getState(); return Object.values(s.regen.status).map((x) => x.state); })));
+await G(() => window.__cadgod.vp.setView('iso')); await sleep(1000);
+await page.screenshot({ path: `${OUT}/${TAG}-dark.png` });
+await G(() => window.__cadgod.setState({ prefs: { ...window.__cadgod.getState().prefs, theme: 'light' } }));
+await sleep(1200);
+await page.screenshot({ path: `${OUT}/${TAG}-light.png` });
+console.log(logs.join('\n'));
+await browser.close();

@@ -1,10 +1,11 @@
 import {
+  PerspectiveCamera,
+  WebGLRenderTarget,
   AmbientLight,
   Box3,
   CanvasTexture,
   DirectionalLight,
   NeutralToneMapping,
-  PMREMGenerator,
   Raycaster,
   Scene,
   Sphere,
@@ -12,7 +13,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { studioEnvironment } from './environment';
 import { frameToWorld, ORIGIN_FRAMES, worldToFrame, type Frame, type V2, type V3 } from '../core/math';
 import { evaluate, formatAngle, formatLength } from '../core/units';
 import type { ExtrudeFeature } from '../doc/types';
@@ -83,8 +84,8 @@ export class Viewport {
   private manip = new ArrowManipulators();
   private overlay: SketchOverlay;
   private viewCube: ViewCube;
-  private headlight = new DirectionalLight(0xffffff, 1.15);
-  private fill = new DirectionalLight(0xffffff, 0.35);
+  private headlight = new DirectionalLight(0xffffff, 1.7);
+  private fill = new DirectionalLight(0xdfe8ff, 0.35);
   private raf = 0;
   private dirty = true;
   private flags = { bodies: true, passive: true, edit: true, highlights: true, planes: true, overlay: true, tools: true, theme: true };
@@ -115,11 +116,9 @@ export class Viewport {
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.0;
-    const pm = new PMREMGenerator(this.renderer);
-    this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.55;
-    pm.dispose();
-    this.scene.add(new AmbientLight(0xffffff, 0.15));
+    // image-based studio lighting (built per theme in applyTheme)
+    this.scene.environmentIntensity = 1.0;
+    this.scene.add(new AmbientLight(0xffffff, 0.05));
     this.scene.add(this.headlight, this.headlight.target, this.fill, this.fill.target);
     this.bodies = new BodyLayer(this.picker);
     this.sketches = new SketchLayer(this.picker);
@@ -339,11 +338,13 @@ export class Viewport {
     const g = c.getContext('2d')!;
     const grad = g.createLinearGradient(0, 0, 0, 256);
     if (dark) {
-      grad.addColorStop(0, '#30343b');
-      grad.addColorStop(1, '#1b1d21');
+      grad.addColorStop(0, '#3a3f46');
+      grad.addColorStop(0.6, '#262a2f');
+      grad.addColorStop(1, '#1a1c20');
     } else {
-      grad.addColorStop(0, '#f6f7f9');
-      grad.addColorStop(1, '#d9dee5');
+      grad.addColorStop(0, '#fcfcfd');
+      grad.addColorStop(0.55, '#eef0f3');
+      grad.addColorStop(1, '#d3d8de');
     }
     g.fillStyle = grad;
     g.fillRect(0, 0, 2, 256);
@@ -355,7 +356,10 @@ export class Viewport {
     this.bodies.setTheme(THEMES[dark ? 'dark' : 'light']);
     this.sketches.setTheme(dark);
     this.viewCube.setTheme(dark);
-    this.headlight.intensity = dark ? 1.15 : 1.05;
+    this.headlight.intensity = dark ? 1.35 : 1.25;
+    const old = this.scene.environment;
+    this.scene.environment = studioEnvironment(this.renderer, dark);
+    old?.dispose();
   }
 
   private syncAll() {
@@ -586,12 +590,12 @@ export class Viewport {
     this.gridMinor = minor;
     this.grid.mesh.visible = getState().prefs.showGrid;
     // headlight follows the camera
-    const dir = this.cam.viewDir();
     const up = new Vector3(0, 1, 0).applyQuaternion(this.cam.quat);
     const right = new Vector3(1, 0, 0).applyQuaternion(this.cam.quat);
-    this.headlight.position.copy(cam.position).addScaledVector(up, this.cam.distance * 0.6).addScaledVector(right, -this.cam.distance * 0.3);
+    // key light: above and to the left of the viewer (classic CAD 3-point setup)
+    this.headlight.position.copy(cam.position).addScaledVector(up, this.cam.distance * 1.1).addScaledVector(right, -this.cam.distance * 0.75);
     this.headlight.target.position.copy(this.cam.target);
-    this.fill.position.copy(this.cam.target).addScaledVector(dir.clone().negate(), this.cam.distance).addScaledVector(up, -this.cam.distance);
+    this.fill.position.copy(cam.position).addScaledVector(right, this.cam.distance * 1.2).addScaledVector(up, -this.cam.distance * 0.3);
     this.fill.target.position.copy(this.cam.target);
     this.manip.update(this.cam);
     r.render(this.scene, cam);
@@ -612,23 +616,52 @@ export class Viewport {
     this.requestRender();
   }
 
+  /** Thumbnail: framed isometric render into an offscreen target (the screen is untouched). */
   snapshot(): string | undefined {
+    const W = 480,
+      H = 300;
+    const box = this.sceneBox();
+    if (!box) return undefined;
+    const r = this.renderer;
+    const rt = new WebGLRenderTarget(W, H, { samples: 4 });
+    rt.texture.colorSpace = SRGBColorSpace;
     try {
-      this.render();
-      const src = this.canvas;
+      const sphere = box.getBoundingSphere(new Sphere());
+      const cam = new PerspectiveCamera(35, W / H, 0.1, 1e5);
+      const q = viewQuat('iso');
+      const fovV = (35 * Math.PI) / 180;
+      const fovH = 2 * Math.atan(Math.tan(fovV / 2) * (W / H));
+      const dist = (Math.max(sphere.radius, 0.5) / Math.sin(Math.min(fovV, fovH) / 2)) * 1.02;
+      cam.position.copy(sphere.center).addScaledVector(new Vector3(0, 0, 1).applyQuaternion(q), dist);
+      cam.quaternion.copy(q);
+      cam.near = dist / 500;
+      cam.far = dist * 20 + sphere.radius * 4;
+      cam.updateProjectionMatrix();
+      cam.updateMatrixWorld();
+      this.bodies.setResolution(W, H);
+      this.sketches.setResolution(W, H);
+      this.planes.setResolution(W, H);
+      const prevGrid = this.grid.mesh.visible;
+      this.grid.mesh.visible = false;
+      r.setRenderTarget(rt);
+      r.render(this.scene, cam);
+      const px = new Uint8Array(W * H * 4);
+      r.readRenderTargetPixels(rt, 0, 0, W, H, px);
+      r.setRenderTarget(null);
+      this.grid.mesh.visible = prevGrid;
       const c = document.createElement('canvas');
-      c.width = 320;
-      c.height = 200;
+      c.width = W;
+      c.height = H;
       const g = c.getContext('2d')!;
-      const ar = src.width / src.height;
-      let sw = src.width,
-        sh = src.height;
-      if (ar > 1.6) sw = sh * 1.6;
-      else sh = sw / 1.6;
-      g.drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, 320, 200);
-      return c.toDataURL('image/jpeg', 0.75);
+      const img = g.createImageData(W, H);
+      for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+      g.putImageData(img, 0, 0);
+      return c.toDataURL('image/jpeg', 0.8);
     } catch {
       return undefined;
+    } finally {
+      rt.dispose();
+      this.requestRender();
     }
   }
 

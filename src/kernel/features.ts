@@ -276,7 +276,7 @@ export function evalExtrude(f: ExtrudeFeature, st: ModelState, version: string, 
     if (f.op === 'join') {
       const targets = candidates.filter((b) => (explicit ? true : touching(toolShape, b)));
       if (!targets.length) {
-        warnings.push('Nothing to join: created a new body');
+        if (explicit) warnings.push('The selected bodies are not touched: created a new body');
         bodies.push(newBody(fid, `Body${++bodySeq}`, toolShape, toolNames, `${version}:${fid}`, fid));
         toolOwned = true;
         return done(withBodies(st, bodies, bodySeq));

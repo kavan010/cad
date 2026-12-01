@@ -16,7 +16,7 @@ const typeIn = async (t) => { await page.keyboard.type(t, { delay: 25 }); await 
 const tool = (id) => G(async (id) => (await import('/src/state/sketch.ts')).setSketchTool(id), id);
 const info = () => G(() => { const s = window.__cadgod.getState(); const d = s.doc.features.find((f) => f.id === s.sketch?.id)?.data; const E = Object.values(d.entities).filter((e) => !['o','ax','ay','axe','aye'].includes(e.id)); const k = (t) => E.filter((e) => e.type === t).length; return { ok: s.sketch.analysis.ok, dof: s.sketch.analysis.dof, lines: k('line'), circles: k('circle'), arcs: k('arc'), points: E.filter((e) => e.type === 'point' && !e.owner).length, cons: Object.values(d.constraints).map((c) => c.type + (c.value !== undefined ? '=' + (c.type === 'angle' ? (c.value * 180 / Math.PI).toFixed(1) : c.value.toFixed(2)) : '') + (c.driving === false ? '(driven)' : '')), construction: E.filter((e) => e.construction).length, refs: E.filter((e) => e.ref).length }; });
 
-await page.goto('http://localhost:5173/?home', { waitUntil: 'load' });
+await page.goto('http://localhost:5173/?local', { waitUntil: 'load' });
 await sleep(800);
 await G(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('New design'))?.click());
 await page.waitForFunction(() => window.__cadgod?.getState().kernelState === 'ready', { timeout: 60000 });

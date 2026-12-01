@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { redo, undo } from '../state/doc';
+import { closeDocument, redo, undo } from '../state/doc';
+import { Mark } from './Home';
 import { renameDocument } from '../state/model';
 import { setPrefs, setState, useApp, type AppState } from '../state/store';
 import { COMMANDS, runCommand, type Command } from './commands';
@@ -118,7 +119,15 @@ function DocTitle() {
   const [text, setText] = useState(name);
   useEffect(() => setText(name), [name, renaming]);
   const saveState = useApp((s) => s.saveState);
-  const label = saveState === 'saved' ? 'Saved' : saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Save failed' : 'Unsaved';
+  const cloud = useApp((s) => s.cloudState);
+  const label =
+    saveState === 'error'
+      ? 'Save failed'
+      : saveState !== 'saved' || cloud === 'syncing'
+        ? 'Saving…'
+        : cloud === 'offline'
+          ? 'Saved in this browser'
+          : 'Saved to projects';
   return (
     <div className="doc-title">
       {renaming ? (
@@ -145,7 +154,7 @@ function DocTitle() {
           {name}
         </span>
       )}
-      <span className={`save-state ${saveState}`} title="Designs are saved automatically in this browser">
+      <span className={`save-state ${saveState === 'saved' && cloud === 'syncing' ? 'saving' : saveState}${cloud === 'offline' ? ' offline' : ''}`} title="Designs save automatically to the public project gallery">
         <span className="dot" />
         {label}
       </span>
@@ -163,12 +172,11 @@ export function TopBar() {
   const redoLabel = useApp((s) => s.future[0]?.label);
   return (
     <div className="topbar">
-      <div className="brand">
-        <div className="logo">
-          <Icon name="body" size={13} />
-        </div>
+      <button className="brand brand-btn" title="All projects (saves first)" onClick={() => void closeDocument()}>
+        <Icon name="chevronLeft" size={14} />
+        <Mark size={16} />
         CADGOD
-      </div>
+      </button>
       <Menus />
       <DocTitle />
       <div className="top-actions">

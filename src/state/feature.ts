@@ -92,10 +92,9 @@ export function startFeature(type: CreatableFeature) {
         if (sk && doc.features.some((f) => f.id === sk)) profiles = singleProfileOf(sk);
       }
       // sketches drawn on a face extrude away from it: join by default
-      let op: ExtrudeFeature['op'] = s.regen?.bodies.length ? 'join' : 'new';
-      const skId = profiles[0]?.sketch;
-      const skF = skId ? doc.features.find((x) => x.id === skId) : undefined;
-      if (skF?.type === 'sketch' && skF.plane.kind === 'origin' && s.regen?.bodies.length) op = 'new';
+      // Join by default: the kernel merges with every body the tool touches and
+      // falls back to a new body when it touches nothing (Fusion behaviour).
+      const op: ExtrudeFeature['op'] = s.regen?.bodies.length ? 'join' : 'new';
       draft = makeExtrude(doc, { profiles, op });
       break;
     }
