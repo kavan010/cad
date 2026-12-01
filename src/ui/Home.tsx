@@ -41,10 +41,10 @@ export function Home() {
   const current = useApp((s) => s.doc);
 
   const refresh = async () => {
-    const [cloud, local] = await Promise.all([cloudList(), listRecent()]);
+    const [cloud, local] = await Promise.all([cloudList(), listRecent().catch(() => [])]);
     setOffline(cloud === null || !cloudAvailable());
     const byId = new Map<string, Card>();
-    for (const c of cloud ?? []) byId.set(c.id, { ...c, local: false });
+    for (const c of cloud ?? []) if (c && typeof c.id === 'string') byId.set(c.id, { ...c, name: String(c.name ?? 'Untitled'), modified: Number(c.modified) || 0, local: false });
     for (const l of local) if (!byId.has(l.id)) byId.set(l.id, { id: l.id, name: l.name, modified: l.modified, features: l.features, thumb: l.thumb, local: true });
     setCards([...byId.values()].sort((a, b) => b.modified - a.modified));
   };

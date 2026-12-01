@@ -17,7 +17,12 @@ const RECENT_KEY = 'cadgod.recent';
 export async function listRecent(): Promise<RecentEntry[]> {
   try {
     const r = (await get<RecentEntry[]>(RECENT_KEY)) ?? [];
-    return r.sort((a, b) => b.modified - a.modified);
+    if (!Array.isArray(r)) return [];
+    // tolerate entries written by older versions
+    return r
+      .filter((x) => x && typeof x.id === 'string')
+      .map((x) => ({ ...x, name: typeof x.name === 'string' ? x.name : 'Untitled', modified: Number(x.modified) || 0, features: Number(x.features) || 0 }))
+      .sort((a, b) => b.modified - a.modified);
   } catch {
     return [];
   }

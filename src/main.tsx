@@ -7,6 +7,7 @@ import { loadDocument } from './state/persist';
 import { cloudLoad } from './state/cloud';
 import { setState } from './state/store';
 import { App } from './ui/App';
+import { CrashScreen, ErrorBoundary } from './ui/Crash';
 
 // Boot: start the geometry kernel immediately (it compiles ~23 MB of WASM),
 // restore the last design, then render.
@@ -32,6 +33,23 @@ async function restore() {
   }
 }
 
-void restore().finally(() => {
-  createRoot(document.getElementById('root')!).render(<App />);
-});
+const root = createRoot(document.getElementById('root')!);
+let mounted = false;
+const mount = () => {
+  if (mounted) return;
+  mounted = true;
+  try {
+    root.render(
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>,
+    );
+  } catch (e) {
+    root.render(<CrashScreen error={e} />);
+  }
+};
+// never wait forever on storage / network before showing the app
+setTimeout(mount, 4000);
+void restore()
+  .catch((e) => console.error('[cadgod] restore failed', e))
+  .finally(mount);
