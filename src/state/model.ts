@@ -161,6 +161,15 @@ export function renameBody(id: string, name: string) {
   refreshBodyOverrides();
 }
 
+export function setBodyMaterial(id: string, material: string | null) {
+  commit('Body material', (d) => {
+    const o = { ...(d.bodies[id] ?? {}) };
+    if (material) o.material = material;
+    else delete o.material;
+    d.bodies[id] = o;
+  });
+}
+
 export function setBodyColor(id: string, color: string | null) {
   commit(
     'Body colour',

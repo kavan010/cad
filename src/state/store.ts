@@ -1,8 +1,8 @@
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import type { Frame, V2, V3 } from '../core/math';
-import type { CadDocument, Feature } from '../doc/types';
-import type { BodyMesh, FeatureStatus, MeasureResult, SketchResult, ToolPreview } from '../kernel/protocol';
+import type { CadDocument, Feature, PlaneRef } from '../doc/types';
+import type { BodyMesh, FeatureStatus, InterferenceResult, MeasureResult, SketchResult, ToolPreview } from '../kernel/protocol';
 import type { SolveResult } from '../sketch/solver';
 import type { SketchData } from '../sketch/types';
 
@@ -52,6 +52,7 @@ export interface BodyView {
   bbox: [V3, V3];
   hidden: boolean;
   color: string | null;
+  material: string | null;
 }
 
 export interface RegenView {
@@ -107,6 +108,19 @@ export interface FeatureSession {
 }
 
 export type Mode = { kind: 'model' } | { kind: 'sketch' } | { kind: 'feature' } | { kind: 'pickPlane' } | { kind: 'measure' };
+
+export interface InterferenceState {
+  pairs: InterferenceResult['pairs'];
+  checked: number;
+  busy?: boolean;
+  error?: string;
+}
+
+export interface SectionState {
+  plane: PlaneRef;
+  offset: number;
+  flip: boolean;
+}
 
 export interface MeasureSession {
   items: SelItem[];
@@ -175,7 +189,9 @@ export interface AppState {
   feature: FeatureSession | null;
   measure: MeasureSession | null;
   /** Purpose of plane picking (create sketch / offset plane). */
-  planePick: 'sketch' | null;
+  planePick: 'sketch' | 'section' | null;
+  interference: InterferenceState | null;
+  section: SectionState | null;
   selection: SelItem[];
   hover: SelItem | null;
   prefs: Prefs;
@@ -236,6 +252,8 @@ export const store = createStore<AppState>()(() => ({
   feature: null,
   measure: null,
   planePick: null,
+  interference: null,
+  section: null,
   selection: [],
   hover: null,
   prefs: loadPrefs(),

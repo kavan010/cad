@@ -141,10 +141,21 @@ export interface MeasureResult {
   p2?: V3;
 }
 
+export interface InterferenceRequest {
+  doc: CadDocument;
+  bodies: string[] | null;
+}
+
+export interface InterferenceResult {
+  pairs: { a: string; b: string; volume: number; mesh: BodyMesh }[];
+  checked: number;
+}
+
 export type WorkerRequest =
   | { id: number; type: 'regen'; req: RegenRequest }
   | { id: number; type: 'export'; req: ExportRequest }
   | { id: number; type: 'measure'; req: MeasureRequest }
+  | { id: number; type: 'interference'; req: InterferenceRequest }
   | { id: number; type: 'reset' };
 
 export type WorkerMessage =

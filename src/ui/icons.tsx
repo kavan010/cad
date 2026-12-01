@@ -73,6 +73,9 @@ const P: Record<string, string> = {
   loft: 'M4 19h10l2-4H6z M8 5h8l1 3H7z M5 18l3-11 M15 18l2-10',
   sweep: 'M4 18c4 0 6-12 16-12 M3 15h4v5H3z M18 4l3 2-3 2',
   measure: 'M3 17L17 3l4 4L7 21z M7 13l2 2 M10 10l2 2 M13 7l2 2',
+  sectionCut: 'M4 8l8-4 8 4v8l-8 4-8-4z M3 13l18-4 M12 4v16',
+  interference: 'M9 5a5 5 0 1 1 0 10A5 5 0 0 1 9 5z M15 9a5 5 0 1 1 0 10 5 5 0 0 1 0-10z M12 10.5l1.5 1.5-1.5 1.5-1.5-1.5z',
+  material: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 3v18 M4 7.5l16 9 M20 7.5l-16 9',
   // sketch tools
   line: 'M5 19L19 5 M5 19h.01 M19 5h.01',
   rect: 'M4 6h16v12H4z',

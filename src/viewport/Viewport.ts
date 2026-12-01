@@ -4,6 +4,7 @@ import {
   LineBasicMaterial,
   LineSegments,
   PerspectiveCamera,
+  Plane,
   WebGLRenderTarget,
   AmbientLight,
   Box3,
@@ -45,6 +46,7 @@ import { DimensionTool, SelectTool } from '../tools/sketch/select';
 import type { SketchTool, SkPtr, ToolHost } from '../tools/sketch/base';
 import { dimensionGeometry, labelOffsetFor } from '../sketch/dimgeom';
 import { BodyLayer, THEMES, type Highlight } from './bodies';
+import { SectionLayer } from './section';
 import { CameraController, quatFromDirection, quatFromDirUp, viewQuat, type ViewName } from './camera';
 import { Grid } from './grid';
 import { ArrowManipulators, type ArrowSpec } from './manipulator';
@@ -94,7 +96,7 @@ export class Viewport {
   private fill = new DirectionalLight(0xdfe8ff, 0.35);
   private raf = 0;
   private dirty = true;
-  private flags = { bodies: true, passive: true, edit: true, highlights: true, planes: true, overlay: true, tools: true, theme: true };
+  private flags = { bodies: true, passive: true, edit: true, highlights: true, planes: true, overlay: true, tools: true, theme: true, section: false };
   private press: PressState | null = null;
   private pendingHover: { x: number; y: number } | null = null;
   private lastMouse: { x: number; y: number } | null = null;
@@ -117,7 +119,8 @@ export class Viewport {
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'vp-canvas';
     host.appendChild(this.canvas);
-    this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+    this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: false, stencil: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+    this.renderer.localClippingEnabled = true;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = NeutralToneMapping;
@@ -129,7 +132,7 @@ export class Viewport {
     this.bodies = new BodyLayer(this.picker);
     this.sketches = new SketchLayer(this.picker);
     this.planes = new PlaneLayer(this.picker);
-    this.scene.add(this.grid.mesh, this.bodies.group, this.bodies.overlay, this.sketches.group, this.planes.group, this.manip.group);
+    this.scene.add(this.grid.mesh, this.bodies.group, this.bodies.overlay, this.sketches.group, this.planes.group, this.manip.group, this.section.group);
     this.picker.scene.add(this.bodies.pickGroup, this.sketches.pickGroup, this.planes.pickGroup);
     this.overlay = new SketchOverlay(host, {
       hover: (id) => {
@@ -198,6 +201,8 @@ export class Viewport {
     }
     if (s.selection !== p.selection || s.hover !== p.hover || s.feature !== p.feature || s.regen !== p.regen || s.measure !== p.measure) this.flags.highlights = true;
     if (s.measure !== p.measure) this.syncMeasure();
+    if (s.interference !== p.interference) this.flags.tools = true;
+    if (s.section !== p.section || (s.section && (s.regen !== p.regen || s.prefs.theme !== p.prefs.theme))) this.flags.section = true;
     if (s.sketch !== p.sketch || s.doc !== p.doc || s.prefs !== p.prefs || s.regen?.sketches !== p.regen?.sketches) {
       this.flags.edit = true;
       this.flags.overlay = true;
@@ -388,8 +393,13 @@ export class Viewport {
       f.highlights = true;
     }
     if (f.tools) {
-      this.bodies.setToolPreviews(s.feature ? (s.regen?.tools ?? []) : []);
+      const inter = s.interference?.pairs.map((p) => ({ mesh: p.mesh, op: 'cut' as const })) ?? [];
+      this.bodies.setToolPreviews(s.feature ? (s.regen?.tools ?? []) : inter);
       f.tools = false;
+    }
+    if (f.section) {
+      this.syncSection();
+      f.section = false;
     }
     if (f.highlights) {
       this.bodies.setHighlights(this.highlights());
@@ -545,6 +555,48 @@ export class Viewport {
     }
     if (s.hover && !s.selection.some((x) => selKey(x) === selKey(s.hover!))) add(s.hover, 'hover');
     return out;
+  }
+
+  private section = new SectionLayer();
+
+  /** Section plane in world space (keeps the material behind the plane normal). */
+  private sectionPlane(): Plane | null {
+    const s = getState();
+    const sec = s.section;
+    if (!sec) return null;
+    let o: V3 | null = null,
+      n: V3 | null = null;
+    if (sec.plane.kind === 'origin') {
+      const fr = ORIGIN_FRAMES[sec.plane.plane];
+      o = fr.o;
+      n = fr.n;
+    } else if (sec.plane.kind === 'plane') {
+      const fr = s.regen?.planes[sec.plane.id];
+      if (fr) {
+        o = fr.o;
+        n = fr.n;
+      }
+    } else {
+      o = sec.plane.face.pt;
+      n = sec.plane.face.n ?? null;
+    }
+    if (!o || !n) return null;
+    const nv = toV3(n).normalize();
+    if (sec.flip) nv.negate();
+    const p = toV3(o).addScaledVector(nv, sec.flip ? -sec.offset : sec.offset);
+    // three keeps fragments with dot(normal, x) + constant >= 0
+    return new Plane().setFromNormalAndCoplanarPoint(nv.clone().negate(), p);
+  }
+
+  private syncSection() {
+    const plane = this.sectionPlane();
+    this.bodies.setClipping(plane ? [plane] : []);
+    const box = this.sceneBox();
+    const center = box ? box.getCenter(new Vector3()) : new Vector3();
+    const size = box ? box.getSize(new Vector3()).length() * 2 + 10 : 100;
+    const dark = getState().prefs.theme === 'dark';
+    this.section.sync(plane, plane ? this.bodies.visibleGeometries() : [], center, size, dark ? 0xc8693a : 0xd9773f);
+    this.requestRender();
   }
 
   private measureLine: LineSegments | null = null;

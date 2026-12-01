@@ -182,6 +182,7 @@ function runRegen() {
         bbox: b.bbox,
         hidden: !!o.hidden,
         color: o.color ?? null,
+        material: o.material ?? null,
       });
     }
     const view: RegenView = {
@@ -223,7 +224,7 @@ export function refreshBodyOverrides() {
   const bodies = s.regen.bodies.map((b) => {
     const ov = o[b.id] ?? {};
     const name = ov.name ?? b.name;
-    return { ...b, name, hidden: !!ov.hidden, color: ov.color ?? null };
+    return { ...b, name, hidden: !!ov.hidden, color: ov.color ?? null, material: ov.material ?? null };
   });
   setState({ regen: { ...s.regen, bodies } });
 }

@@ -2,7 +2,7 @@
 import initOC from 'replicad-opencascadejs';
 import wasmUrl from 'replicad-opencascadejs/wasm?url';
 import { exportDocument } from './export';
-import { measure } from './measure';
+import { interference, measure } from './measure';
 import { setOC } from './occ';
 import type { RegenResult, WorkerMessage, WorkerRequest } from './protocol';
 import { Regenerator } from './regen';
@@ -54,6 +54,10 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     } else if (msg.type === 'export') {
       const out = exportDocument(regen, msg.req);
       post({ id: msg.id, type: 'response', ok: true, result: out }, [out.data.buffer as ArrayBuffer]);
+    } else if (msg.type === 'interference') {
+      const out = interference(regen, msg.req);
+      const tr: Transferable[] = out.pairs.flatMap((p) => [p.mesh.positions.buffer, p.mesh.normals.buffer, p.mesh.indices.buffer, p.mesh.edgePositions.buffer]);
+      post({ id: msg.id, type: 'response', ok: true, result: out }, tr);
     } else if (msg.type === 'measure') {
       post({ id: msg.id, type: 'response', ok: true, result: measure(regen, msg.req) });
     } else if (msg.type === 'reset') {

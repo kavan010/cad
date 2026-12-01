@@ -4,6 +4,8 @@ import { setState, useApp } from '../state/store';
 import { finishSketch } from '../state/sketch';
 import { COMMANDS, runCommand } from './commands';
 import { Icon } from './icons';
+import { closeSection, updateSection } from '../state/analysis';
+import { formatLength } from '../core/units';
 
 // Command palette, context menu, toasts and in-viewport UI.
 
@@ -257,6 +259,41 @@ export function ViewButtons() {
       <button className="icon-btn" title="Grid (G)" onClick={() => runCommand('view.grid')}>
         <Icon name="grid" size={16} />
       </button>
+    </div>
+  );
+}
+
+/** Floating controls for the section view. */
+export function SectionCard() {
+  const sec = useApp((s) => s.section);
+  const box = useApp((s) => {
+    const bs = s.regen?.bodies ?? [];
+    if (!bs.length) return 100;
+    let d = 0;
+    for (const b of bs) d = Math.max(d, Math.hypot(b.bbox[1][0] - b.bbox[0][0], b.bbox[1][1] - b.bbox[0][1], b.bbox[1][2] - b.bbox[0][2]));
+    return Math.max(10, d);
+  });
+  const units = useApp((s) => s.doc?.units ?? 'mm');
+  if (!sec) return null;
+  const label = sec.plane.kind === 'origin' ? `${sec.plane.plane} plane` : sec.plane.kind === 'face' ? 'Planar face' : 'Construction plane';
+  return (
+    <div className="section-card" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="row">
+        <Icon name="sectionCut" size={15} />
+        <b>Section</b>
+        <span className="muted">{label}</span>
+        <span style={{ flex: 1 }} />
+        <button className="icon-btn" title="Flip side" onClick={() => updateSection({ flip: !sec.flip })}>
+          <Icon name="redo" size={14} />
+        </button>
+        <button className="icon-btn" title="Close section" onClick={closeSection}>
+          <Icon name="close" size={14} />
+        </button>
+      </div>
+      <div className="row">
+        <input type="range" min={-box} max={box} step={box / 400} value={sec.offset} onChange={(e) => updateSection({ offset: Number(e.target.value) })} />
+        <span className="val">{formatLength(sec.offset, units)}</span>
+      </div>
     </div>
   );
 }

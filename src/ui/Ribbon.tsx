@@ -98,6 +98,8 @@ export function Ribbon() {
   const mode = useApp((s) => s.mode.kind);
   const tool = useApp((s) => (s.sketch ? `sketch.${s.sketch.tool}` : null));
   const featureType = useApp((s) => s.feature?.draft.type ?? null);
+  const section = useApp((s) => !!s.section || s.planePick === 'section');
+  const inter = useApp((s) => !!s.interference);
   const auto = useApp((s) => s.prefs.autoConstrain);
   const snapGrid = useApp((s) => s.prefs.snapGrid);
   if (mode === 'sketch') {
@@ -177,6 +179,8 @@ export function Ribbon() {
       </Group>
       <Group label="Inspect">
         <ToolButton id="inspect.measure" label="Measure" active={mode === 'measure'} />
+        <ToolButton id="inspect.section" label="Section" active={section} />
+        <ToolButton id="inspect.interference" label="Interference" active={inter} />
       </Group>
       <Group label="View">
         <ToolButton id="view.fit" label="Fit" />

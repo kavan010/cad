@@ -565,6 +565,15 @@ export function beginCreateSketch() {
 
 export function pickPlaneFor(item: SelItem) {
   const s = getState();
+  if (s.planePick === 'section') {
+    const ref = planeRefFromSel(item);
+    if (!ref) {
+      toast('Pick an origin plane, a construction plane or a planar face', 'info');
+      return;
+    }
+    setState({ planePick: null, mode: { kind: 'model' }, hint: '', section: { plane: ref, offset: 0, flip: false } });
+    return;
+  }
   if (s.planePick !== 'sketch') return;
   const ref = planeRefFromSel(item);
   if (!ref) {

@@ -6,7 +6,7 @@ import { handleGlobalKey } from './commands';
 import { Home } from './Home';
 import { Icon } from './icons';
 import { sketchMenu, viewportMenu } from './menus';
-import { CommandPalette, ContextMenu, MiniToolbar, Toasts, ViewButtons, ViewportBadge } from './Overlays';
+import { CommandPalette, ContextMenu, MiniToolbar, SectionCard, Toasts, ViewButtons, ViewportBadge } from './Overlays';
 import { Properties } from './Properties';
 import { Ribbon } from './Ribbon';
 import { Timeline } from './Timeline';
@@ -39,6 +39,7 @@ function ViewportHost() {
       <ViewportBadge />
       <ViewButtons />
       <MiniToolbar />
+      <SectionCard />
       {kernelState !== 'ready' && (
         <div className="vp-loading">
           <div className="box" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>

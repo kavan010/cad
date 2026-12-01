@@ -1,9 +1,10 @@
 import type { TopoDS_Shape } from 'replicad-opencascadejs';
 import { cross3, dot3, len3, norm3, sub3, type V3 } from '../core/math';
 import { edgeCurveInfo, planeOfFace } from './model';
-import { bodyEdges, bodyFaces, type BodyState } from './naming';
-import { areaOf, asEdge, asFace, centerOfMass, lengthOf, oc, volumeOf } from './occ';
-import type { MeasureItem, MeasureRequest, MeasureResult } from './protocol';
+import { bodyBBox, bodyEdges, bodyFaces, type BodyState } from './naming';
+import { areaOf, asEdge, asFace, bboxOverlap, centerOfMass, lengthOf, oc, volumeOf } from './occ';
+import { meshShape } from './mesh';
+import type { InterferenceRequest, InterferenceResult, MeasureItem, MeasureRequest, MeasureResult } from './protocol';
 import type { Regenerator } from './regen';
 
 // Measurement queries on the exact B-rep (not the tessellation).
@@ -126,4 +127,30 @@ export function measure(regen: Regenerator, req: MeasureRequest): MeasureResult 
     props.push({ label: parallel ? 'Axis to axis' : 'Centre to centre', value: axDist, kind: 'length' });
   }
   return { props, p1, p2 };
+}
+
+// ---------- interference ----------
+
+export function interference(regen: Regenerator, req: InterferenceRequest): InterferenceResult {
+  const O = oc();
+  const { state } = regen.evaluate({ doc: req.doc });
+  const hidden = new Set(Object.entries(req.doc.bodies).filter(([, o]) => o.hidden).map(([id]) => id));
+  const bodies = state.bodies.filter((b) => !hidden.has(b.id) && (!req.bodies || req.bodies.includes(b.id)));
+  const pairs: InterferenceResult['pairs'] = [];
+  for (let i = 0; i < bodies.length; i++) {
+    for (let j = i + 1; j < bodies.length; j++) {
+      const a = bodies[i],
+        b = bodies[j];
+      if (!bboxOverlap(bodyBBox(a), bodyBBox(b), 1e-9)) continue;
+      const op = new O.BRepAlgoAPI_Common(a.shape, b.shape, new O.Message_ProgressRange());
+      if (op.IsDone()) {
+        const sh = op.Shape();
+        const v = volumeOf(sh);
+        if (v > 1e-6) pairs.push({ a: a.id, b: b.id, volume: v, mesh: meshShape(sh) });
+        sh.delete();
+      }
+      op.delete();
+    }
+  }
+  return { pairs, checked: bodies.length };
 }

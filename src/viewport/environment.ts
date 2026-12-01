@@ -35,8 +35,8 @@ export function studioEnvironment(renderer: WebGLRenderer, dark: boolean): Textu
   const scene = new Scene();
   scene.add(
     dark
-      ? dome(new Color(0.78, 0.8, 0.84), new Color(0.36, 0.37, 0.4), new Color(0.07, 0.075, 0.085))
-      : dome(new Color(1.0, 1.0, 1.0), new Color(0.6, 0.62, 0.65), new Color(0.18, 0.19, 0.21)),
+      ? dome(new Color(0.78, 0.8, 0.84), new Color(0.4, 0.41, 0.44), new Color(0.2, 0.205, 0.215))
+      : dome(new Color(1.0, 1.0, 1.0), new Color(0.62, 0.64, 0.67), new Color(0.34, 0.35, 0.37)),
   );
   // key (top, slightly front-right), fill (left), rim (back), floor bounce
   scene.add(softbox(26, 16, 4.0, [12, -16, 34]));
@@ -44,6 +44,8 @@ export function studioEnvironment(renderer: WebGLRenderer, dark: boolean): Textu
   scene.add(softbox(30, 8, 2.4, [8, 40, 18]));
   scene.add(softbox(8, 30, 1.2, [40, 4, 6]));
   scene.add(softbox(50, 5, 0.5, [0, -42, -6]));
+  // studio floor sweep: vertical and downward-facing metal faces reflect it
+  scene.add(softbox(70, 40, 0.75, [0, -8, -40]));
   const pm = new PMREMGenerator(renderer);
   const rt = pm.fromScene(scene, 0.035);
   pm.dispose();

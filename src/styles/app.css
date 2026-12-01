@@ -1653,3 +1653,37 @@ select.vinput {
   padding: 0 4px;
   font-size: 11px;
 }
+.section-card {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  width: 280px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 6;
+  font-size: 12px;
+}
+.section-card .row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.section-card .muted {
+  color: var(--text-3);
+}
+.section-card input[type='range'] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+.section-card .val {
+  width: 64px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}

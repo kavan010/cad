@@ -11,12 +11,14 @@ import {
   MeshStandardMaterial,
   Points,
   PointsMaterial,
+  type Plane,
 } from 'three';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import type { BodyMesh, ToolPreview } from '../kernel/protocol';
 import type { BodyView } from '../state/store';
+import { materialById } from '../doc/materials';
 import { encodeId, makeFacePickMaterial, makeLinePickMaterial, makePointPickMaterial, type GpuPicker } from './picking';
 
 // Rendering of B-rep bodies (faces + crisp edges), their pick proxies,
@@ -49,6 +51,7 @@ export const THEMES: Record<'dark' | 'light', Theme> = {
 interface BodyObj {
   version: string;
   color: string | null;
+  look: string;
   mesh: BodyMesh;
   geom: BufferGeometry;
   faces: Mesh;
@@ -79,7 +82,7 @@ export class BodyLayer {
   setTheme(t: Theme) {
     this.theme = t;
     for (const o of this.objs.values()) {
-      o.faceMat.color.set(o.color ?? t.body);
+      this.applyLook(o, null);
       o.edgeMat.color.set(t.edge);
     }
   }
@@ -155,7 +158,51 @@ export class BodyLayer {
     const pickVerts = new Points(vg, makePointPickMaterial(12));
     this.group.add(faces, edges);
     this.pickGroup.add(pickFaces, pickEdges, pickVerts);
-    return { version: b.version, color: b.color, mesh: m, geom, faces, edges, edgeMat, faceMat, pickFaces, pickEdges, pickVerts };
+    if (this.clip.length) {
+      faceMat.clippingPlanes = this.clip;
+      edgeMat.clippingPlanes = this.clip;
+    }
+    const obj: BodyObj = { version: b.version, color: b.color, look: '', mesh: m, geom, faces, edges, edgeMat, faceMat, pickFaces, pickEdges, pickVerts };
+    this.applyLook(obj, b);
+    return obj;
+  }
+
+  private looks = new Map<BodyObj, { color: string | null; material: string | null }>();
+
+  /** Appearance: explicit colour over the material's look over the default satin grey. */
+  private applyLook(o: BodyObj, b: { color: string | null; material: string | null } | null) {
+    const src = b ?? this.looks.get(o) ?? { color: o.color, material: null };
+    this.looks.set(o, { color: src.color, material: src.material });
+    o.color = src.color;
+    o.look = `${src.color}|${src.material}`;
+    const mat = materialById(src.material);
+    const m = o.faceMat;
+    m.color.set(src.color ?? mat?.color ?? this.theme.body);
+    // metals keep some diffuse and a brighter environment so they read well
+    // against the dark studio (CAD viewports favour legibility over realism)
+    const metal = !!mat && mat.metalness > 0.5;
+    m.metalness = mat ? (metal ? Math.min(0.72, mat.metalness) : mat.metalness) : 0.08;
+    m.roughness = mat ? mat.roughness : 0.42;
+    m.clearcoat = mat ? (mat.clearcoat ?? (metal ? 0.25 : 0)) : 0.4;
+    m.envMapIntensity = metal ? 1.6 : 0.6;
+    m.needsUpdate = true;
+  }
+
+  private clip: Plane[] = [];
+
+  /** Clip faces and edges (section view). */
+  setClipping(planes: Plane[]) {
+    this.clip = planes;
+    for (const o of this.objs.values()) {
+      o.faceMat.clippingPlanes = planes;
+      o.edgeMat.clippingPlanes = planes;
+      o.faceMat.needsUpdate = o.edgeMat.needsUpdate = true;
+    }
+  }
+
+  /** Geometries of the visible bodies (section caps). */
+  visibleGeometries(): BufferGeometry[] {
+    return [...this.objs.values()].filter((o) => o.faces.visible).map((o) => o.geom);
   }
 
   /** Synchronise with the regenerated bodies. Returns true if anything changed. */
@@ -175,10 +222,7 @@ export class BodyLayer {
         this.objs.set(b.id, o);
         changed = true;
       }
-      if (o.color !== b.color) {
-        o.color = b.color;
-        o.faceMat.color.set(b.color ?? this.theme.body);
-      }
+      if (o.look !== `${b.color}|${b.material}`) this.applyLook(o, b);
       const vis = !b.hidden;
       if (o.faces.visible !== vis) changed = true;
       o.faces.visible = vis;

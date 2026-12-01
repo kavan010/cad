@@ -202,6 +202,8 @@ export interface BodyOverride {
   name?: string;
   color?: string;
   hidden?: boolean;
+  /** Physical material id (see doc/materials). */
+  material?: string;
 }
 
 export interface CadDocument {

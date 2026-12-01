@@ -22,11 +22,13 @@ import {
   type SweepFeature,
 } from '../doc/types';
 import { cancelFeature, draftStatus, editFeature, okFeature, pointSketches, setFeatureInput, startFeature, beginCreateSketch, updateDraft } from '../state/feature';
-import { deleteFeature, renameBody, renameFeature, setBodyColor, setBodyHidden, setUnits, suppressFeature } from '../state/model';
+import { deleteFeature, renameBody, renameFeature, setBodyColor, setBodyHidden, setBodyMaterial, setUnits, suppressFeature } from '../state/model';
+import { formatMass, massOf, materialById, MATERIALS } from '../doc/materials';
 import { arrangementOf } from '../state/regions';
 import { constraintName, finishSketch, sketchCommit, sketchData, setSketchSelection, toggleDimensionDriving } from '../state/sketch';
 import { getState, setPrefs, useApp, type SelItem } from '../state/store';
 import { clearMeasure, exitMeasure } from '../state/measure';
+import { closeInterference, runInterference } from '../state/analysis';
 import type { V3 } from '../core/math';
 import { measureDimension, sketchAccess } from '../sketch/solver';
 import { isDimension, REFERENCE_IDS, type SketchData } from '../sketch/types';
@@ -953,6 +955,16 @@ function SelectionPanel({ items }: { items: SelItem[] }) {
         <Field label="Visible">
           <Toggle label="" checked={!b.hidden} onChange={(v) => setBodyHidden(b.id, !v)} />
         </Field>
+        <Field label="Material">
+          <select className="vinput" value={b.material ?? ''} onChange={(e) => setBodyMaterial(b.id, e.target.value || null)}>
+            <option value="">None</option>
+            {MATERIALS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </Field>
         <Field label="Appearance">
           <div className="chiplist">
             {BODY_COLORS.map((c) => (
@@ -971,6 +983,14 @@ function SelectionPanel({ items }: { items: SelItem[] }) {
         <div className="kv">
           <span className="k">Volume</span>
           <span className="v">{formatVolume(b.volume, units)}</span>
+          {materialById(b.material) && (
+            <>
+              <span className="k">Mass</span>
+              <span className="v">{formatMass(massOf(b.volume, materialById(b.material)!))}</span>
+              <span className="k">Density</span>
+              <span className="v">{materialById(b.material)!.density} g/cm³</span>
+            </>
+          )}
           <span className="k">Surface area</span>
           <span className="v">{formatArea(b.area, units)}</span>
           <span className="k">Size (X × Y × Z)</span>
@@ -1214,6 +1234,50 @@ function itemLabel(it: SelItem): string {
   return it.kind;
 }
 
+function InterferencePanel() {
+  const r = useApp((s) => s.interference);
+  const bodies = useApp((s) => s.regen?.bodies);
+  const units = useApp((s) => s.doc?.units ?? 'mm');
+  if (!r) return null;
+  const name = (id: string) => bodies?.find((b) => b.id === id)?.name ?? id;
+  return (
+    <div className="props">
+      <div className="ptitle">
+        <Icon name="interference" size={18} /> Interference
+      </div>
+      {r.busy && <Message kind="info">Checking bodies…</Message>}
+      {r.error && <Message kind="err">{r.error}</Message>}
+      {!r.busy && !r.error && (
+        <>
+          <div style={{ color: 'var(--text-2)', fontSize: 12 }}>
+            {r.pairs.length ? `${r.pairs.length} interference${r.pairs.length === 1 ? '' : 's'} found between ${r.checked} bodies. Overlaps are shown in red.` : `No interference between ${r.checked} bodies.`}
+          </div>
+          {r.pairs.length > 0 && (
+            <div className="kv">
+              {r.pairs.map((p) => (
+                <span key={p.a + p.b} style={{ display: 'contents' }}>
+                  <span className="k">
+                    {name(p.a)} ∩ {name(p.b)}
+                  </span>
+                  <span className="v">{formatVolume(p.volume, units)}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      <div className="btn-row" style={{ marginTop: 4 }}>
+        <button className="btn" onClick={() => void runInterference()}>
+          Recheck
+        </button>
+        <button className="btn primary" onClick={closeInterference}>
+          <Icon name="check" size={15} /> Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function MeasurePanel() {
   const m = useApp((s) => s.measure);
   const units = useApp((s) => s.doc?.units ?? 'mm');
@@ -1271,6 +1335,7 @@ export function Properties() {
   const mode = useApp((s) => s.mode.kind);
   const feature = useApp((s) => s.feature);
   const selection = useApp((s) => s.selection);
+  const interference = useApp((s) => s.interference);
   useApp((s) => s.regen);
   useApp((s) => s.doc);
   let body;
@@ -1278,6 +1343,9 @@ export function Properties() {
   if (feature) {
     body = <FeatureEditor />;
     title = feature.mode === 'edit' ? 'Edit Feature' : 'New Feature';
+  } else if (interference && mode === 'model') {
+    body = <InterferencePanel />;
+    title = 'Interference';
   } else if (mode === 'measure') {
     body = <MeasurePanel />;
     title = 'Measure';

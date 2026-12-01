@@ -2,6 +2,7 @@ import { validateDocument, downloadBlob, safeFileName } from '../state/persist';
 import { closeDocument, createNewDocument, openDocument, redo, saveNow, undo } from '../state/doc';
 import { beginCreateSketch, cancelFeature, cancelPlanePick, okFeature, startFeature } from '../state/feature';
 import { exitMeasure, startMeasure } from '../state/measure';
+import { closeSection, runInterference, startSection } from '../state/analysis';
 import { clearSelection, deleteFeature, exportAs, rollToEnd, setMarker, setOriginVisible, setUnits } from '../state/model';
 import { deleteSketchSelection, finishSketch, selectAllSketch, setSketchTool, sketchData, toggleConstruction } from '../state/sketch';
 import { getState, setPrefs, setState, toast, type AppState, type SketchToolId } from '../state/store';
@@ -120,6 +121,7 @@ function escape() {
   if (s.feature) return cancelFeature();
   if (s.mode.kind === 'measure') return exitMeasure();
   if (s.mode.kind === 'pickPlane') return cancelPlanePick();
+  if (s.interference) return setState({ interference: null });
   if (s.selection.length) return clearSelection();
 }
 
@@ -180,6 +182,8 @@ export const COMMANDS: Command[] = [
   { id: 'create.mirror', label: 'Mirror', group: 'Create', icon: 'mirrorBody', keywords: 'symmetry reflect', when: inModel, run: () => startFeature('mirror') },
   { id: 'create.pattern', label: 'Pattern', group: 'Create', icon: 'patternCirc', keywords: 'array circular rectangular copy repeat', when: inModel, run: () => startFeature('pattern') },
   { id: 'modify.pressPull', label: 'Press Pull', group: 'Modify', icon: 'pressPull', shortcut: 'Q', keys: ['q'], keywords: 'push pull offset face move', when: inModel, run: () => startFeature('pressPull') },
+  { id: 'inspect.section', label: 'Section Analysis', group: 'Inspect', icon: 'sectionCut', keywords: 'cut clip cross section view', when: hasDoc, run: () => (getState().section ? closeSection() : startSection()) },
+  { id: 'inspect.interference', label: 'Interference', group: 'Inspect', icon: 'interference', keywords: 'collision overlap clash check', when: hasDoc, run: () => void runInterference() },
   { id: 'inspect.measure', label: 'Measure', group: 'Inspect', icon: 'measure', shortcut: 'I', keys: ['i'], keywords: 'distance angle area volume length inspect', when: hasDoc, run: () => (getState().mode.kind === 'measure' ? exitMeasure() : startMeasure()) },
   { id: 'modify.shell', label: 'Shell', group: 'Modify', icon: 'shell', keywords: 'hollow thickness wall', when: inModel, run: () => startFeature('shell') },
   { id: 'feature.ok', label: 'OK (finish feature)', group: 'Edit', shortcut: 'Enter', keys: ['enter'], when: (s) => !!s.feature, run: () => void okFeature() },
