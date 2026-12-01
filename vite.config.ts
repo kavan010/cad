@@ -47,8 +47,42 @@ function componentsApi(): Plugin {
   };
 }
 
+// CAD agent (/api/agent/*): model calls run server-side with keys from .env.local
+// (ANTHROPIC_API_KEY, optional OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODELS).
+function agentApi(): Plugin {
+  type Handler = { agentHandler: (req: IncomingMessage, res: ServerResponse, env: unknown) => Promise<void> };
+  const attach = (server: ViteDevServer | PreviewServer, load: () => Promise<Handler>) => {
+    server.middlewares.use((req, res, next) => {
+      if (!req.url?.startsWith('/api/agent/')) return next();
+      // re-read on every request so a key added to .env.local works without a restart
+      const env = loadEnv('development', process.cwd(), '');
+      load()
+        .then((m) =>
+          m.agentHandler(req, res, {
+            anthropicKey: env.ANTHROPIC_API_KEY ?? '',
+            openaiKey: env.OPENAI_API_KEY ?? '',
+            openaiBase: env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+            openaiModels: env.OPENAI_MODELS ?? '',
+            accessToken: env.AGENT_ACCESS_TOKEN ?? '',
+            allowMock: true,
+          }),
+        )
+        .catch(next);
+    });
+  };
+  return {
+    name: 'cadgod-agent-api',
+    configureServer(server) {
+      attach(server, () => server.ssrLoadModule('/server/agent.ts') as never);
+    },
+    configurePreviewServer(server) {
+      attach(server, () => import('./server/agent.ts') as never);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), projectsApi(), componentsApi()],
+  plugins: [react(), projectsApi(), componentsApi(), agentApi()],
   worker: {
     format: 'es',
   },

@@ -1,3 +1,4 @@
+import { toggleAgentPanel } from './agent/AgentPanel';
 import { validateDocument, downloadBlob, safeFileName } from '../state/persist';
 import { closeDocument, createNewDocument, openDocument, redo, saveNow, undo } from '../state/doc';
 import { beginCreateSketch, cancelFeature, cancelPlanePick, okFeature, startFeature } from '../state/feature';
@@ -190,6 +191,7 @@ export const COMMANDS: Command[] = [
   { id: 'edit.redo', label: 'Redo', group: 'Edit', icon: 'redo', shortcut: 'Ctrl+Y', keys: ['ctrl+y', 'ctrl+shift+z'], when: hasDoc, run: redo },
   { id: 'edit.delete', label: 'Delete', group: 'Edit', icon: 'trash', shortcut: 'Del', keys: ['delete', 'backspace'], when: hasDoc, run: deleteSelection },
   { id: 'edit.escape', label: 'Cancel / Clear selection', group: 'Edit', shortcut: 'Esc', keys: ['escape'], run: escape },
+  { id: 'view.agent', label: 'AI Agent panel', group: 'View', icon: 'sparkle', shortcut: 'Ctrl+L', keys: ['ctrl+l'], keywords: 'ai assistant chat copilot claude', when: hasDoc, global: true, run: () => toggleAgentPanel() },
   { id: 'edit.palette', label: 'Command Search', group: 'Edit', icon: 'search', shortcut: 'Ctrl+K', keys: ['ctrl+k', '/'], global: true, run: () => setState({ paletteOpen: true }) },
   { id: 'edit.selectAll', label: 'Select All (sketch)', group: 'Edit', shortcut: 'Ctrl+A', keys: ['ctrl+a'], when: inSketch, run: selectAllSketch },
   // view

@@ -261,6 +261,8 @@ export interface AppState {
   dialog: 'url' | 'bom' | 'submit' | null;
   /** Component shown with the move / rotate gizmo. */
   transforming: string | null;
+  /** Pending AI change set shown in the viewport (added / changed bodies, ghosts of removed ones). */
+  aiDiff: { added: string[]; changed: string[]; removed: BodyMesh[] } | null;
 }
 
 const PREFS_KEY = 'cadgod.prefs';
@@ -325,6 +327,7 @@ export const store = createStore<AppState>()(() => ({
   showInterfaces: true,
   dialog: null,
   transforming: null,
+  aiDiff: null,
 }));
 
 export const getState = store.getState;

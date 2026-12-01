@@ -25,7 +25,7 @@ import { encodeId, makeFacePickMaterial, makeLinePickMaterial, makePointPickMate
 // Rendering of B-rep bodies (faces + crisp edges), their pick proxies,
 // highlight overlays and translucent tool previews.
 
-export type HighlightStyle = 'hover' | 'select' | 'input' | 'error';
+export type HighlightStyle = 'hover' | 'select' | 'input' | 'error' | 'aiAdded' | 'aiChanged';
 
 export interface Highlight {
   kind: 'face' | 'edge' | 'body' | 'vertex';
@@ -327,7 +327,8 @@ export class BodyLayer {
       }
     }
     this.hlObjects = [];
-    const color = (s: HighlightStyle) => (s === 'hover' ? this.theme.hover : s === 'select' ? this.theme.select : s === 'error' ? this.theme.error : this.theme.input);
+    const color = (s: HighlightStyle) =>
+      s === 'hover' ? this.theme.hover : s === 'select' ? this.theme.select : s === 'error' ? this.theme.error : s === 'aiAdded' ? 0x3fb26b : s === 'aiChanged' ? 0xe7a33e : this.theme.input;
     for (const h of list) {
       const o = this.objs.get(h.body);
       if (!o || !o.faces.visible) continue;
@@ -349,7 +350,7 @@ export class BodyLayer {
         const mat = new MeshBasicMaterial({
           color: color(h.style),
           transparent: true,
-          opacity: h.style === 'hover' ? 0.32 : h.kind === 'body' ? 0.3 : 0.45,
+          opacity: h.style === 'hover' ? 0.32 : h.style === 'aiAdded' || h.style === 'aiChanged' ? 0.22 : h.kind === 'body' ? 0.3 : 0.45,
           depthWrite: false,
           side: DoubleSide,
           polygonOffset: true,

@@ -129,6 +129,14 @@ const P: Record<string, string> = {
   symmetric: 'M12 3v18 M4 8l4 4-4 4 M20 8l-4 4 4 4',
   fix: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   collinear: 'M3 12h7 M14 12h7 M12 12h.01',
+  // AI agent
+  sparkle: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z',
+  send: 'M12 19V5 M6 11l6-6 6 6',
+  stopSquare: 'M7 7h10v10H7z',
+  paperclip: 'M20 11.5l-8.2 8.2a5 5 0 0 1-7-7L13 4.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4L14.5 7.6',
+  restore: 'M4 12a8 8 0 1 0 2.4-5.7L4 8.7 M4 4v4.7h4.7',
+  wrench: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z',
+  imageIcon: 'M4 5h16v14H4z M4 16l5-5 4 4 2-2 5 5 M15.5 9.5h.01',
 };
 
 export type IconName = keyof typeof P | string;

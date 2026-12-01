@@ -111,6 +111,16 @@ export function onRegen(fn: (v: RegenView) => void) {
   regenListeners.push(fn);
 }
 
+const regenErrorListeners: ((e: Error) => void)[] = [];
+/** Called when a whole regeneration fails (kernel error), not per-feature errors. */
+export function onRegenError(fn: (e: Error) => void): () => void {
+  regenErrorListeners.push(fn);
+  return () => {
+    const i = regenErrorListeners.indexOf(fn);
+    if (i >= 0) regenErrorListeners.splice(i, 1);
+  };
+}
+
 export function requestFitOnNextRegen() {
   fitNext = true;
 }
@@ -160,6 +170,7 @@ function runRegen() {
     setState({ regenBusy: false });
     if (out instanceof Error) {
       toast(`Regeneration failed: ${out.message}`, 'error', 6000);
+      regenErrorListeners.forEach((fn) => fn(out));
       return;
     }
     const cur = getState();

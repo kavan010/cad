@@ -5,6 +5,8 @@ import { Mark } from './Home';
 import { renameDocument } from '../state/model';
 import { setPrefs, setState, useApp, type AppState } from '../state/store';
 import { COMMANDS, runCommand, type Command } from './commands';
+import { useAgent } from '../agent/state';
+import { toggleAgentPanel } from './agent/AgentPanel';
 import { Icon } from './icons';
 
 interface MenuDef {
@@ -196,6 +198,7 @@ export function TopBar() {
         <button className="icon-btn" title="Toggle theme" onClick={() => setPrefs({ theme: theme === 'dark' ? 'light' : 'dark' })}>
           <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
         </button>
+        <AgentToggle />
         <div style={{ position: 'relative' }}>
           <button className={`icon-btn${settings ? ' on' : ''}`} title="Settings" onClick={() => setSettings(!settings)}>
             <Icon name="settings" />
@@ -244,3 +247,14 @@ export function TopBar() {
   );
 }
 
+/** Opens the AI panel (right-hand side, like Properties). */
+function AgentToggle() {
+  const open = useAgent((x) => x.open);
+  const running = useAgent((x) => x.running);
+  return (
+    <button className={`ag-toggle${open ? ' on' : ''}${running ? ' running' : ''}`} title="AI agent (Ctrl+L)" onClick={toggleAgentPanel}>
+      <Icon name="sparkle" size={15} />
+      <span>Agent</span>
+    </button>
+  );
+}

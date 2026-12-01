@@ -226,9 +226,9 @@ export class Viewport {
       this.flags.passive = true;
       this.flags.planes = true;
     }
-    if (s.selection !== p.selection || s.hover !== p.hover || s.feature !== p.feature || s.regen !== p.regen || s.measure !== p.measure) this.flags.highlights = true;
+    if (s.selection !== p.selection || s.hover !== p.hover || s.feature !== p.feature || s.regen !== p.regen || s.measure !== p.measure || s.aiDiff !== p.aiDiff) this.flags.highlights = true;
     if (s.measure !== p.measure) this.syncMeasure();
-    if (s.interference !== p.interference) this.flags.tools = true;
+    if (s.interference !== p.interference || s.aiDiff !== p.aiDiff || s.feature !== p.feature) this.flags.tools = true;
     if (s.section !== p.section || (s.section && (s.regen !== p.regen || s.prefs.theme !== p.prefs.theme))) this.flags.section = true;
     if (s.sketch !== p.sketch || s.doc !== p.doc || s.prefs !== p.prefs || s.regen?.sketches !== p.regen?.sketches) {
       this.flags.edit = true;
@@ -437,7 +437,9 @@ export class Viewport {
     }
     if (f.tools) {
       const inter = s.interference?.pairs.map((p) => ({ mesh: p.mesh, op: 'cut' as const })) ?? [];
-      this.bodies.setToolPreviews(s.feature ? (s.regen?.tools ?? []) : inter);
+      // ghosts of bodies the pending AI change set removed
+      const ghosts = s.aiDiff && s.mode.kind === 'model' ? s.aiDiff.removed.map((mesh) => ({ mesh, op: 'cut' as const })) : [];
+      this.bodies.setToolPreviews(s.feature ? (s.regen?.tools ?? []) : [...inter, ...ghosts]);
       f.tools = false;
     }
     if (f.section) {
@@ -556,6 +558,11 @@ export class Viewport {
       if (it.kind === 'face' || it.kind === 'edge' || it.kind === 'vertex') out.push({ kind: it.kind, body: it.body, index: it.index, style });
       else if (it.kind === 'body') out.push({ kind: 'body', body: it.body, style });
     };
+    // pending AI changes (drawn first so the selection stays on top)
+    if (s.aiDiff && !s.feature && s.mode.kind === 'model') {
+      for (const id of s.aiDiff.added) out.push({ kind: 'body', body: id, style: 'aiAdded' });
+      for (const id of s.aiDiff.changed) out.push({ kind: 'body', body: id, style: 'aiChanged' });
+    }
     for (const it of s.selection) add(it, 'select');
     for (const it of s.measure?.items ?? []) add(it, 'select');
     const d = s.feature?.draft;
@@ -817,18 +824,53 @@ export class Viewport {
 
   /** Thumbnail: framed isometric render into an offscreen target (the screen is untouched). */
   snapshot(): string | undefined {
-    const W = 480,
-      H = 300;
-    const box = this.sceneBox();
-    if (!box) return undefined;
+    const c = this.renderOffscreen('iso', 480, 300);
+    return c ? c.toDataURL('image/jpeg', 0.8) : undefined;
+  }
+
+  /**
+   * Render one or more standard views offscreen (screen untouched), tiled into
+   * one labelled image. `focus` frames that box instead of the whole scene.
+   */
+  renderViews(views: ViewName[], opts: { w?: number; h?: number; focus?: [V3, V3] | null } = {}): string | undefined {
+    const W = opts.w ?? 720,
+      H = opts.h ?? 480;
+    const tiles = views.map((v) => ({ v, c: this.renderOffscreen(v, W, H, opts.focus ?? null) })).filter((t) => t.c) as { v: ViewName; c: HTMLCanvasElement }[];
+    if (!tiles.length) return undefined;
+    const cols = tiles.length === 1 ? 1 : 2;
+    const rows = Math.ceil(tiles.length / cols);
+    const out = document.createElement('canvas');
+    out.width = W * cols;
+    out.height = H * rows;
+    const g = out.getContext('2d')!;
+    g.fillStyle = '#1b1d21';
+    g.fillRect(0, 0, out.width, out.height);
+    tiles.forEach((t, i) => {
+      const x = (i % cols) * W,
+        y = Math.floor(i / cols) * H;
+      g.drawImage(t.c, x, y);
+      g.fillStyle = 'rgba(0,0,0,0.55)';
+      g.fillRect(x + 8, y + 8, 64, 22);
+      g.fillStyle = '#fff';
+      g.font = '600 13px sans-serif';
+      g.fillText(t.v.toUpperCase(), x + 16, y + 24);
+      g.strokeStyle = '#444';
+      g.strokeRect(x + 0.5, y + 0.5, W - 1, H - 1);
+    });
+    return out.toDataURL('image/jpeg', 0.85);
+  }
+
+  private renderOffscreen(view: ViewName, W: number, H: number, focus: [V3, V3] | null = null): HTMLCanvasElement | null {
+    const box = focus ? new Box3(toV3(focus[0]), toV3(focus[1])) : this.sceneBox();
+    if (!box || box.isEmpty()) return null;
     const r = this.renderer;
     const rt = new WebGLRenderTarget(W, H, { samples: 4 });
     rt.texture.colorSpace = SRGBColorSpace;
     try {
       const sphere = box.getBoundingSphere(new Sphere());
-      const cam = new PerspectiveCamera(35, W / H, 0.1, 1e5);
-      const q = viewQuat('iso');
-      const fovV = (35 * Math.PI) / 180;
+      const cam = new PerspectiveCamera(view === 'iso' ? 35 : 20, W / H, 0.1, 1e5);
+      const q = viewQuat(view);
+      const fovV = (cam.fov * Math.PI) / 180;
       const fovH = 2 * Math.atan(Math.tan(fovV / 2) * (W / H));
       const dist = (Math.max(sphere.radius, 0.5) / Math.sin(Math.min(fovV, fovH) / 2)) * 1.02;
       cam.position.copy(sphere.center).addScaledVector(new Vector3(0, 0, 1).applyQuaternion(q), dist);
@@ -837,6 +879,15 @@ export class Viewport {
       cam.far = dist * 20 + sphere.radius * 4;
       cam.updateProjectionMatrix();
       cam.updateMatrixWorld();
+      // light from this camera (the next on-screen frame restores the lights)
+      const up = new Vector3(0, 1, 0).applyQuaternion(q);
+      const right = new Vector3(1, 0, 0).applyQuaternion(q);
+      this.headlight.position.copy(cam.position).addScaledVector(up, dist * 1.1).addScaledVector(right, -dist * 0.75);
+      this.headlight.target.position.copy(sphere.center);
+      this.headlight.target.updateMatrixWorld();
+      this.fill.position.copy(cam.position).addScaledVector(right, dist * 1.2).addScaledVector(up, -dist * 0.3);
+      this.fill.target.position.copy(sphere.center);
+      this.fill.target.updateMatrixWorld();
       this.bodies.setResolution(W, H);
       this.sketches.setResolution(W, H);
       this.planes.setResolution(W, H);
@@ -855,9 +906,9 @@ export class Viewport {
       const img = g.createImageData(W, H);
       for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
       g.putImageData(img, 0, 0);
-      return c.toDataURL('image/jpeg', 0.8);
+      return c;
     } catch {
-      return undefined;
+      return null;
     } finally {
       rt.dispose();
       this.requestRender();

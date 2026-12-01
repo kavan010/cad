@@ -19,6 +19,9 @@ import { SubmitDialog } from './CommunitySubmit';
 import { importFiles, importFromText } from '../state/importer';
 import { CLIP_KIND, isClip, pastePayload, appClipboard } from '../state/clipboard';
 import { componentApi } from '../state/components';
+import { AgentDiffBadge, AgentPanel } from './agent/AgentPanel';
+import { useAgent } from '../agent/state';
+import { agentDebug } from '../agent/debug';
 
 function ViewportHost() {
   const ref = useRef<HTMLDivElement>(null);
@@ -34,7 +37,7 @@ function ViewportHost() {
       setState({ contextMenu: { x, y, items } });
     };
     setViewport(vp);
-    (window as unknown as { __cadgod: unknown }).__cadgod = { vp, getState, setState, components: componentApi, run: runCommand };
+    (window as unknown as { __cadgod: unknown }).__cadgod = { vp, getState, setState, components: componentApi, run: runCommand, agent: agentDebug };
     return () => {
       setViewport(null);
       vp.dispose();
@@ -46,6 +49,7 @@ function ViewportHost() {
       <ViewportBadge />
       <PlacementBadge />
       <ViewButtons />
+      <AgentDiffBadge />
       <MiniToolbar />
       <SectionCard />
       {kernelState !== 'ready' && (
@@ -174,8 +178,10 @@ function useFileDrop(onFiles: (f: File[]) => void) {
 function Workspace() {
   const [left, setLeft] = useState(true);
   const [right, setRight] = useState(true);
+  const aiOpen = useAgent((s) => s.open);
+  const aiWidth = useAgent((s) => s.width);
   return (
-    <div className={`app${left ? '' : ' no-left'}${right ? '' : ' no-right'}`}>
+    <div className={`app${left ? '' : ' no-left'}${right ? '' : ' no-right'}`} style={{ ['--ai-w' as string]: aiOpen ? `${aiWidth}px` : '0px' }}>
       <TopBar />
       <Ribbon />
       <div className="left" style={{ visibility: left ? 'visible' : 'hidden' }}>
@@ -186,12 +192,13 @@ function Workspace() {
       <div className="right" style={{ visibility: right ? 'visible' : 'hidden' }}>
         <Properties />
       </div>
+      <AgentPanel />
       <Timeline />
       <StatusBar />
       <button className="icon-btn" style={{ position: 'fixed', left: left ? 'calc(var(--left-w) - 30px)' : 4, top: 'calc(var(--topbar-h) + var(--ribbon-h) + 3px)', zIndex: 20 }} title={left ? 'Hide browser' : 'Show browser'} onClick={() => setLeft(!left)}>
         <Icon name={left ? 'chevronLeft' : 'chevronRight'} size={14} />
       </button>
-      <button className="icon-btn" style={{ position: 'fixed', right: right ? 'calc(var(--right-w) - 30px)' : 4, top: 'calc(var(--topbar-h) + var(--ribbon-h) + 3px)', zIndex: 20 }} title={right ? 'Hide properties' : 'Show properties'} onClick={() => setRight(!right)}>
+      <button className="icon-btn" style={{ position: 'fixed', right: right ? 'calc(var(--right-w) + var(--ai-w) - 30px)' : 'calc(var(--ai-w) + 4px)', top: 'calc(var(--topbar-h) + var(--ribbon-h) + 3px)', zIndex: 20 }} title={right ? 'Hide properties' : 'Show properties'} onClick={() => setRight(!right)}>
         <Icon name={right ? 'chevronRight' : 'chevronLeft'} size={14} />
       </button>
     </div>
