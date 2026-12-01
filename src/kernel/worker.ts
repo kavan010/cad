@@ -6,6 +6,8 @@ import { interference, measure } from './measure';
 import { setOC } from './occ';
 import type { RegenResult, WorkerMessage, WorkerRequest } from './protocol';
 import { Regenerator } from './regen';
+import { componentMesh } from './preview';
+import { lineage } from './lineage';
 
 // Geometry kernel worker: owns OpenCascade and the regeneration cache.
 
@@ -60,6 +62,12 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       post({ id: msg.id, type: 'response', ok: true, result: out }, tr);
     } else if (msg.type === 'measure') {
       post({ id: msg.id, type: 'response', ok: true, result: measure(regen, msg.req) });
+    } else if (msg.type === 'componentMesh') {
+      const out = componentMesh(msg.req);
+      const tr: Transferable[] = out.parts.flatMap((p) => [p.mesh.positions.buffer, p.mesh.normals.buffer, p.mesh.indices.buffer, p.mesh.edgePositions.buffer]);
+      post({ id: msg.id, type: 'response', ok: true, result: out }, tr);
+    } else if (msg.type === 'lineage') {
+      post({ id: msg.id, type: 'response', ok: true, result: lineage(regen, msg.req) });
     } else if (msg.type === 'reset') {
       regen.resetClientCache();
       post({ id: msg.id, type: 'response', ok: true, result: null });

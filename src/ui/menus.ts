@@ -5,6 +5,7 @@ import { createSketch, finishSketch, setSketchTool, sketchData, toggleConstructi
 import { getState, selKey, setState, type ContextMenuItem, type SelItem } from '../state/store';
 import { isDimension } from '../sketch/types';
 import { applyConstraint, runCommand } from './commands';
+import { componentOfBody, repositionComponent, rotateComponent, startTransform } from '../state/components';
 import { viewport } from './viewportRef';
 
 const sep: ContextMenuItem = { label: '', separator: true };
@@ -88,6 +89,16 @@ export function viewportMenu(target: SelItem | null): ContextMenuItem[] {
   const s = getState();
   if (target && !s.selection.some((x) => selKey(x) === selKey(target))) select(target, 'replace');
   const items: ContextMenuItem[] = [];
+  const comp = target && (target.kind === 'face' || target.kind === 'edge' || target.kind === 'body') ? componentOfBody(target.body) : null;
+  if (comp) {
+    const n = target?.kind === 'face' ? s.regen?.bodies.find((b) => b.id === target.body)?.mesh.faces[target.index]?.normal : undefined;
+    items.push(
+      { label: `Move / rotate ${comp.name}`, icon: 'move', shortcut: 'T', run: () => startTransform(comp.id) },
+      { label: n ? 'Turn 90° about this face' : 'Turn 90° about Z', icon: 'redo', run: () => rotateComponent(comp.id, n ?? 'z', 90) },
+      { label: 'Reposition (place again)', icon: 'place', run: () => repositionComponent(comp.id) },
+      sep,
+    );
+  }
   if (target?.kind === 'face') {
     const b = s.regen?.bodies.find((x) => x.id === target.body);
     const f = b?.mesh.faces[target.index];

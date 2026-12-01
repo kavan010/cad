@@ -8,6 +8,8 @@ import { cloudLoad } from './state/cloud';
 import { setState } from './state/store';
 import { App } from './ui/App';
 import { CrashScreen, ErrorBoundary } from './ui/Crash';
+import { loadUserLibrary } from './library/userLibrary';
+import { loadCommunityLibrary } from './library/community';
 
 // Boot: start the geometry kernel immediately (it compiles ~23 MB of WASM),
 // restore the last design, then render.
@@ -32,6 +34,9 @@ async function restore() {
     if (d) return openDocument(d);
   }
 }
+
+void loadUserLibrary();
+void loadCommunityLibrary();
 
 const root = createRoot(document.getElementById('root')!);
 let mounted = false;

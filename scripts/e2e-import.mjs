@@ -1,0 +1,112 @@
+import puppeteer from 'puppeteer-core';
+// Universal import (multi-file drop, URL), assembly STEP, cross-project copy/paste.
+const OUT = process.env.SHOTS ?? '/tmp';
+const browser = await puppeteer.launch({ browser: 'firefox', executablePath: '/usr/bin/firefox', headless: true, args: ['--width=1600', '--height=1000'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1600, height: 1000 });
+const logs = [];
+page.on('console', (m) => { if (!['timeStamp', 'debug', 'info', 'log'].includes(m.type())) logs.push(`[${m.type()}] ${m.text()}`); });
+page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const check = (label, cond, info) => { console.log(`${cond ? 'PASS' : 'FAIL'} ${label}${info ? ' ' + info : ''}`); if (!cond) process.exitCode = 1; };
+const st = (fn, ...a) => page.evaluate(fn, ...a);
+await page.goto('http://localhost:5173/?local', { waitUntil: 'load' });
+await sleep(800);
+await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('New design'))?.click());
+await page.waitForFunction(() => window.__cadgod?.getState().kernelState === 'ready', { timeout: 90000 });
+await sleep(400);
+// ---- build files in the page and drop them ----
+await st(async () => {
+  const { kernel } = await import('/src/engine/kernelClient.ts');
+  const F = await import('/src/doc/factory.ts');
+  const { entry } = await import('/src/library/registry.ts');
+  const { componentFromEntry } = await import('/src/library/insert.ts');
+  const { IgesWriter, igesBox } = await import('/tests/helpers/igesWriter.ts');
+  // STEP assembly exported by the kernel from a small design
+  const d = F.newDocument('Gearbox');
+  const asm = F.makeAssembly(d, 'Motor mount');
+  d.features.push(asm);
+  d.features.push(componentFromEntry(d, entry('builtin:nema17'), undefined, { pos: [0, 0, 0], rot: [0, 0, 0] }, asm.id));
+  d.features.push(componentFromEntry(d, entry('builtin:iso15-bearing'), { series: '608' }, { pos: [60, 0, 0], rot: [0, 0, 0] }));
+  const step = await kernel().export({ doc: d, format: 'step', bodies: null });
+  // binary STL cube
+  const tris = [];
+  const V = (x, y, z) => [x * 10, y * 10, z * 10];
+  const q = (a, b, c, e) => tris.push([a, b, c], [a, c, e]);
+  q(V(0,0,0),V(0,1,0),V(1,1,0),V(1,0,0)); q(V(0,0,1),V(1,0,1),V(1,1,1),V(0,1,1)); q(V(0,0,0),V(1,0,0),V(1,0,1),V(0,0,1)); q(V(0,1,0),V(0,1,1),V(1,1,1),V(1,1,0)); q(V(0,0,0),V(0,0,1),V(0,1,1),V(0,1,0)); q(V(1,0,0),V(1,1,0),V(1,1,1),V(1,0,1));
+  const buf = new ArrayBuffer(84 + tris.length * 50); const dv = new DataView(buf); dv.setUint32(80, tris.length, true);
+  tris.forEach((t, i) => t.flat().forEach((v, k) => dv.setFloat32(84 + i * 50 + 12 + k * 4, v, true)));
+  const obj = ['o Wedge', 'v 0 0 0', 'v 20 0 0', 'v 0 20 0', 'v 0 0 20', 'f 1 3 2', 'f 1 2 4', 'f 1 4 3', 'f 2 3 4'].join('\n');
+  const w = new IgesWriter(); igesBox(w, 0, 0, 0, 15, 15, 15);
+  const files = [new File([step.data], 'gearbox.step'), new File([buf], 'cube.stl'), new File([obj], 'wedge.obj'), new File([w.toString()], 'box.igs')];
+  const dt = new DataTransfer();
+  files.forEach((f) => dt.items.add(f));
+  for (const type of ['dragenter', 'dragover', 'drop']) window.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+});
+await page.waitForFunction(() => document.querySelectorAll('.import-dlg .imp-file').length === 4 && ![...document.querySelectorAll('.imp-sum')].some((x) => x.textContent === 'Reading…'), { timeout: 20000 });
+await sleep(400);
+const items = await st(() => [...document.querySelectorAll('.imp-file')].map((x) => [x.querySelector('.fmt').textContent, x.querySelector('.imp-sum').textContent]));
+check('dropped 4 files, all parsed', items.length === 4 && items.every(([, s]) => !/not|error/i.test(s) || /watertight/.test(s)), JSON.stringify(items));
+check('STEP recognised as an assembly', items[0][1].startsWith('Assembly'), items[0][1]);
+check('IGES summarised', items[3][0] === 'IGES' && /surfaces/.test(items[3][1]), items[3][1]);
+await sleep(2500);
+await page.screenshot({ path: `${OUT}/import-dialog.png` });
+const tree = await st(() => [...document.querySelectorAll('.imp-tree .itree-row span')].map((x) => x.textContent));
+check('assembly tree preview', tree.includes('Gearbox') && tree.includes('Motor mount'), JSON.stringify(tree));
+await st(() => [...document.querySelectorAll('.imp-foot .btn.primary')][0].click());
+await page.waitForFunction(() => !document.querySelector('.import-dlg'), { timeout: 20000 });
+await sleep(3500);
+const res = await st(() => { const s = window.__cadgod.getState(); return { comps: s.doc.features.filter((f) => f.type === 'component').map((f) => [f.name, f.origin.format, f.geometry.format]), bodies: s.regen.bodies.length, errors: Object.values(s.regen.status).filter((x) => x.state === 'error').length, names: s.regen.components.map((c) => c.name) }; });
+check('4 components imported', res.comps.length === 4, JSON.stringify(res.comps));
+check('no errors', res.errors === 0, String(res.errors));
+check('assembly names restored', res.names.includes('Motor mount') && res.names.includes('NEMA 17 stepper motor, 40 mm body'), JSON.stringify(res.names));
+const vol = await st(() => { const s = window.__cadgod.getState(); const f = s.doc.features.find((x) => x.name === 'box'); return s.regen.bodies.find((b) => b.comp === f.id)?.volume; });
+check('IGES box volume', Math.abs(vol - 3375) < 0.01, String(vol));
+await page.screenshot({ path: `${OUT}/import-done.png` });
+// ---- URL import (served by the dev server) ----
+await st(() => window.__cadgod.run('insert.url'));
+await page.waitForSelector('.url-dlg input');
+await page.type('.url-dlg input', 'http://localhost:5173/tests/fixtures/xcaf-assembly.step');
+await page.keyboard.press('Enter');
+await page.waitForFunction(() => document.querySelector('.import-dlg .imp-file .imp-sum')?.textContent.startsWith('Assembly'), { timeout: 20000 });
+check('URL import downloads and parses', true, await st(() => document.querySelector('.import-dlg .imp-file .imp-sum')?.textContent));
+await st(() => document.querySelector('.imp-foot .btn:not(.primary)').click());
+await sleep(300);
+// ---- copy a component and a modelled body, paste into another design ----
+await st(async () => {
+  const F = await import('/src/doc/factory.ts');
+  const { addLine, addConstraint } = await import('/src/sketch/edit.ts');
+  const { buildArrangement } = await import('/src/sketch/regions.ts');
+  const { curvesFromSketch } = await import('/src/sketch/geom.ts');
+  const { commit, scheduleRegen } = await import('/src/state/doc.ts');
+  commit('plate', (d) => {
+    const s = F.makeSketch(d, { kind: 'origin', plane: 'XY' });
+    const L = [addLine(s.data, [100, 0], [140, 0]), addLine(s.data, [140, 0], [140, 30]), addLine(s.data, [140, 30], [100, 30]), addLine(s.data, [100, 30], [100, 0])];
+    for (let i = 0; i < 4; i++) addConstraint(s.data, 'coincident', [L[i].p2, L[(i + 1) % 4].p1]);
+    d.features.push(s);
+    const r = buildArrangement(curvesFromSketch(s.data)).regions[0];
+    d.features.push(F.makeExtrude(d, { profiles: [{ sketch: s.id, curves: r.curves, holes: r.holeCurves, pt: r.pt }], distance: 4, op: 'new' }));
+  });
+  scheduleRegen();
+});
+await sleep(1500);
+const src = await st(() => { const s = window.__cadgod.getState(); const plate = s.regen.bodies.find((b) => !b.comp); const cube = s.doc.features.find((f) => f.name === 'cube'); return { docId: s.doc.id, plate: plate.id, plateVol: plate.volume, cube: cube.id }; });
+await st((a) => window.__cadgod.setState({ selection: [{ kind: 'body', body: a.plate }, { kind: 'feature', id: a.cube }] }), src);
+await page.mouse.move(800, 600);
+await page.keyboard.down('Control'); await page.keyboard.press('c'); await page.keyboard.up('Control');
+await sleep(1500);
+const clipOk = await st(() => new Promise((res) => { const r = indexedDB.open('keyval-store'); r.onsuccess = () => { const q = r.result.transaction('keyval').objectStore('keyval').get('cadgod.clipboard'); q.onsuccess = () => { const c = q.result; res(c && { label: c.label, comps: c.components.length, hist: c.history && c.history.features.length, exact: c.history?.exact }); }; q.onerror = () => res(null); }; r.onerror = () => res(null); }));
+check('copy captured component + body history', clipOk && clipOk.comps === 1 && clipOk.hist === 2 && clipOk.exact, JSON.stringify(clipOk));
+// new design, paste
+await st(() => window.__cadgod.run('file.new'));
+await sleep(1200);
+await st(() => window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true })));
+await sleep(3000);
+const dst = await st(() => { const s = window.__cadgod.getState(); return { id: s.doc.id, types: s.doc.features.map((f) => f.type), comp: s.doc.features.find((f) => f.type === 'component')?.spec.ref, bodies: s.regen.bodies.map((b) => [b.comp ? 'comp' : 'body', Math.round(b.volume)]) }; });
+check('pasted into a different design', dst.id !== src.docId);
+check('body pasted with its feature history', dst.types.filter((t) => t === 'sketch').length === 1 && dst.types.includes('extrude'), JSON.stringify(dst.types));
+check('component pasted with identity and geometry', dst.comp === 'file:cube.stl' && dst.bodies.some(([k, v]) => k === 'comp' && v === 1000), JSON.stringify(dst));
+check('pasted body volume preserved', dst.bodies.some(([k, v]) => k === 'body' && v === Math.round(src.plateVol)), JSON.stringify(dst.bodies));
+await page.screenshot({ path: `${OUT}/paste-target.png` });
+console.log('LOGS', logs.filter((l) => !l.includes('React DevTools')).join('\n'));
+await browser.close();

@@ -1,4 +1,4 @@
-import type { BodyMesh, ExportRequest, InterferenceRequest, InterferenceResult, MeasureRequest, MeasureResult, RegenRequest, RegenResult, WorkerMessage, WorkerRequest } from '../kernel/protocol';
+import type { BodyMesh, ComponentMeshRequest, ComponentMeshResult, LineageRequest, LineageResult, ExportRequest, InterferenceRequest, InterferenceResult, MeasureRequest, MeasureResult, RegenRequest, RegenResult, WorkerMessage, WorkerRequest } from '../kernel/protocol';
 import type { ExportOutput } from '../kernel/export';
 
 // Main-thread client for the geometry worker. Regeneration requests are
@@ -116,6 +116,14 @@ export class KernelClient {
 
   interference(req: InterferenceRequest): Promise<InterferenceResult> {
     return this.call<InterferenceResult>({ type: 'interference', req });
+  }
+
+  lineage(req: LineageRequest): Promise<LineageResult> {
+    return this.call<LineageResult>({ type: 'lineage', req });
+  }
+
+  componentMesh(req: ComponentMeshRequest): Promise<ComponentMeshResult> {
+    return this.call<ComponentMeshResult>({ type: 'componentMesh', req });
   }
 
   measure(req: MeasureRequest): Promise<MeasureResult> {

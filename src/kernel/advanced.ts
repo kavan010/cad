@@ -21,6 +21,7 @@ import { meshShape } from './mesh';
 import { edgeCurveInfo, planeOfFace, resolvePlane, type BuiltFace, type ModelState, type SketchEval } from './model';
 import { bodyBBox, bodyFaces, fillNames, historyList, resolveEdgeRef, resolveFaceRef, type BodyState, type NamedInput } from './naming';
 import { asFace, centerOfMass, explore, isValidShape, oc, pnt, Scope, shapeType, solidsOf, volumeOf } from './occ';
+import { M_ID, mAlign, mApply, mMul, mRot, mTrans, type M34 } from '../core/xform';
 
 // ---------------------------------------------------------------------------
 // Phase 2 features: revolve, hole, shell, press-pull, mirror, pattern, loft
@@ -285,7 +286,7 @@ export function evalShell(f: ShellFeature, st: ModelState, version: string): Ste
       finalShape = solids[0];
       shape.delete();
     }
-    const nb = newBody(body.id, body.name, finalShape, finalNames, `${version}:${body.id}`, body.creator);
+    const nb = newBody(body.id, body.name, finalShape, finalNames, `${version}:${body.id}`, body.creator, body);
     const bodies = st.bodies.map((b) => (b.id === body!.id ? nb : b));
     return { state: withBodies(st, bodies), status: ok(lost ? `${lost} face(s) could not be found` : undefined) };
   } finally {
@@ -811,51 +812,6 @@ export function evalImport(f: ImportFeature, st: ModelState, version: string): S
 
 // ---------- move / joint ----------
 
-/** Row-major 3x4 rigid transform. */
-type M34 = number[];
-
-const M_ID: M34 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
-
-function mMul(a: M34, b: M34): M34 {
-  const o: M34 = new Array(12).fill(0);
-  for (let r = 0; r < 3; r++) {
-    for (let c = 0; c < 4; c++) {
-      let v = c === 3 ? a[r * 4 + 3] : 0;
-      for (let k = 0; k < 3; k++) v += a[r * 4 + k] * b[k * 4 + c];
-      o[r * 4 + c] = v;
-    }
-  }
-  return o;
-}
-
-const mTrans = (v: V3): M34 => [1, 0, 0, v[0], 0, 1, 0, v[1], 0, 0, 1, v[2]];
-
-/** Rotation by `ang` about the axis through `o` with direction `d` (Rodrigues). */
-function mRot(o: V3, dIn: V3, ang: number): M34 {
-  const [x, y, z] = norm3(dIn);
-  const c = Math.cos(ang),
-    s = Math.sin(ang),
-    t = 1 - c;
-  const R: M34 = [t * x * x + c, t * x * y - s * z, t * x * z + s * y, 0, t * x * y + s * z, t * y * y + c, t * y * z - s * x, 0, t * x * z - s * y, t * y * z + s * x, t * z * z + c, 0];
-  return mMul(mTrans(o), mMul(R, mTrans(scale3(o, -1))));
-}
-
-/** Minimal rotation taking unit vector a onto b, about point o. */
-function mAlign(o: V3, a: V3, b: V3): M34 {
-  const ax = cross3(a, b);
-  const s = len3(ax),
-    c = dot3(a, b);
-  if (s < 1e-12) {
-    if (c > 0) return M_ID;
-    // opposite: half turn about any perpendicular
-    const p = Math.abs(a[0]) < 0.9 ? cross3(a, [1, 0, 0]) : cross3(a, [0, 1, 0]);
-    return mRot(o, p, Math.PI);
-  }
-  return mRot(o, ax, Math.atan2(s, c));
-}
-
-const mApply = (m: M34, p: V3): V3 => [0, 1, 2].map((r) => m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3]) as V3;
-
 function placement(m: M34, tag: string): Placement {
   return {
     tag,
@@ -868,7 +824,7 @@ function placement(m: M34, tag: string): Placement {
 }
 
 /** Transform a body in place: same id and face names, so references keep working. */
-function moveBody(b: BodyState, m: M34, version: string): BodyState {
+export function moveBody(b: BodyState, m: M34, version: string): BodyState {
   const O = oc();
   const s = new Scope();
   try {
@@ -884,10 +840,60 @@ function moveBody(b: BodyState, m: M34, version: string): BodyState {
       mfc.delete();
     });
     faces.dispose();
-    return newBody(b.id, b.name, shape, fillNames(names, `${b.id}/mv`), `${version}:${b.id}`, b.creator);
+    const nb = newBody(b.id, b.name, shape, fillNames(names, `${b.id}/mv`), `${version}:${b.id}`, b.creator, b);
+    if (b.xf) nb.xf = mMul(m, b.xf);
+    return nb;
   } finally {
     s.dispose();
   }
+}
+
+/** A component and everything nested below it. */
+export function compSubtree(st: ModelState, comp: string): Set<string> {
+  const out = new Set<string>([comp]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const c of st.comps.values()) {
+      if (c.parent && out.has(c.parent) && !out.has(c.id)) {
+        out.add(c.id);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Bodies that move rigidly with the given ones: a body of a component brings
+ * the whole component (and its sub-assemblies) along.
+ */
+export function rigidSet(st: ModelState, bodyIds: string[]): { bodies: Set<string>; comps: Set<string> } {
+  const comps = new Set<string>();
+  const bodies = new Set<string>();
+  for (const id of bodyIds) {
+    const b = st.bodies.find((x) => x.id === id);
+    if (!b) continue;
+    bodies.add(b.id);
+    if (b.comp) for (const c of compSubtree(st, b.comp)) comps.add(c);
+  }
+  for (const b of st.bodies) if (b.comp && comps.has(b.comp)) bodies.add(b.id);
+  return { bodies, comps };
+}
+
+/** Apply a rigid motion to a set of bodies and the components they belong to. */
+function moveRigid(st: ModelState, set: { bodies: Set<string>; comps: Set<string> }, m: M34, version: string): ModelState {
+  const moved = new Map<string, BodyState>();
+  for (const b of st.bodies) if (set.bodies.has(b.id)) moved.set(b.id, moveBody(b, m, version));
+  let comps = st.comps;
+  if (set.comps.size) {
+    comps = new Map(st.comps);
+    for (const id of set.comps) {
+      const c = comps.get(id);
+      if (c) comps.set(id, { ...c, xf: mMul(m, c.xf) });
+    }
+  }
+  return { ...withBodies(st, st.bodies.map((b) => moved.get(b.id) ?? b)), comps };
 }
 
 export function evalMove(f: MoveFeature, st: ModelState, version: string): StepOutput {
@@ -899,9 +905,9 @@ export function evalMove(f: MoveFeature, st: ModelState, version: string): StepO
     m = mRot(ax.o, ax.d, f.angle);
   }
   m = mMul(mTrans(f.translate), m);
-  if (f.copy) return placeCopies(st, f.bodies, [placement(m, 'c')], false, f.id, version);
-  const moved = new Map(targets.map((b) => [b.id, moveBody(b, m, version)]));
-  return { state: withBodies(st, st.bodies.map((b) => moved.get(b.id) ?? b)), status: ok() };
+  const set = rigidSet(st, f.bodies);
+  if (f.copy) return placeCopies(st, [...set.bodies], [placement(m, 'c')], false, f.id, version);
+  return { state: moveRigid(st, set, m, version), status: ok() };
 }
 
 interface SnapFrame {
@@ -956,10 +962,12 @@ export function evalJoint(f: JointFeature, st: ModelState, version: string): Ste
   const mov = resolveSnap(f.moving, st, 'moving');
   const fix = resolveSnap(f.fixed, st, 'fixed');
   if (mov.body === fix.body) throw new FeatureError('Pick snaps on two different bodies');
+  // the whole moving component (with its sub-assemblies) follows the snap
+  const set = rigidSet(st, [mov.body.id]);
+  if (set.bodies.has(fix.body.id)) throw new FeatureError('Both snaps are on the same component: pick the fixed snap on another part');
   const m = jointMatrix(mov, fix, f);
-  const moved = moveBody(mov.body, m, version);
   // sanity: the snap origin landed on the target
   const landed = mApply(m, mov.o);
   const warn = dist3(landed, add3(fix.o, scale3(fix.z, f.offset))) > 1e-6 ? 'Joint could not be solved exactly' : undefined;
-  return { state: withBodies(st, st.bodies.map((b) => (b.id === mov.body.id ? moved : b))), status: ok(warn) };
+  return { state: moveRigid(st, set, m, version), status: ok(warn) };
 }

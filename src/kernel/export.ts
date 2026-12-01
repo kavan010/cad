@@ -6,6 +6,9 @@ import { bodyBBox } from './naming';
 import { oc } from './occ';
 import { extractRaw } from './mesh';
 import { zipStore } from '../core/zip';
+import { mInv, mMul, M_ID, type M34 } from '../core/xform';
+import type { CompState, ModelState } from './model';
+import type { BodyState } from './naming';
 
 export interface ExportOutput {
   data: Uint8Array;
@@ -32,6 +35,11 @@ export function exportDocument(regen: Regenerator, req: ExportRequest): ExportOu
   if (!bodies.length) throw new Error('There are no bodies to export');
   const FS = (O as unknown as { FS: { readFile(p: string): Uint8Array; unlink(p: string): void } }).FS;
   if (req.format === 'step') {
+    try {
+      return { data: writeStepAssembly(state, bodies, req.doc.name, Object.fromEntries(Object.entries(req.doc.bodies).map(([id, o]) => [id, o.name ?? '']))), mime: 'model/step', ext: 'step' };
+    } catch {
+      /* fall back to a flat export below */
+    }
     const w = new O.STEPControl_Writer();
     O.Interface_Static.SetIVal('write.step.schema', 5);
     O.Interface_Static.SetCVal('write.step.unit', 'MM');
@@ -125,4 +133,107 @@ function build3mf(items: { name: string; shape: TopoDS_Shape; diag: number }[]):
     { name: '_rels/.rels', data: enc.encode(rels) },
     { name: '3D/3dmodel.model', data: enc.encode(model) },
   ]);
+}
+
+
+// ---------- STEP with assembly structure (XCAF) ----------
+
+type OCI = ReturnType<typeof oc>;
+
+function trsfOf(O: OCI, m: M34) {
+  const t = new O.gp_Trsf();
+  t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+  return t;
+}
+
+function locOf(O: OCI, m: M34) {
+  const t = trsfOf(O, m);
+  const l = new O.TopLoc_Location(t);
+  t.delete();
+  return l;
+}
+
+const ext = (s: string) => new (oc().TCollection_ExtendedString)(s || ' ');
+
+/**
+ * Named STEP assembly: every component becomes a product (sub-assemblies
+ * nest), its bodies are written in the component's own frame and placed with
+ * the component transform; other bodies are named top-level parts.
+ */
+export function writeStepAssembly(state: ModelState, bodies: BodyState[], docName: string, names: Record<string, string>): Uint8Array {
+  const O = oc();
+  const FS = (O as unknown as { FS: { readFile(p: string): Uint8Array; unlink(p: string): void } }).FS;
+  const doc = new O.TDocStd_Document(ext('MDTV-XCAF'));
+  O.XCAFDoc_ShapeTool.SetAutoNaming(false);
+  const tool = O.XCAFDoc_DocumentTool.ShapeTool(doc.Main());
+  const owned: { delete(): void }[] = [];
+  const keep = new Set(bodies.map((b) => b.id));
+  const nameOf = (b: BodyState) => names[b.id] || b.name;
+  const setName = (label: unknown, n: string) => O.TDataStd_Name.Set(label as never, ext(n));
+  const part = (shape: TopoDS_Shape, n: string) => {
+    const l = tool.AddShape(shape, false, true);
+    setName(l, n);
+    return l;
+  };
+  const local = (b: BodyState, xf: M34) => {
+    const t = trsfOf(O, mInv(xf));
+    const tr = new O.BRepBuilderAPI_Transform(b.shape, t, true, false);
+    const sh = tr.Shape();
+    tr.delete();
+    t.delete();
+    owned.push(sh);
+    return sh;
+  };
+  const comps = [...state.comps.values()];
+  const kids = (id: string | null) => comps.filter((c) => (c.parent && state.comps.has(c.parent) ? c.parent : null) === id);
+  const bodiesOf = (c: CompState) => bodies.filter((b) => b.comp === c.id && keep.has(b.id));
+  const hasContent = (c: CompState): boolean => bodiesOf(c).length > 0 || kids(c.id).some(hasContent);
+  const root = tool.NewShape();
+  setName(root, docName);
+  /** Label of a component (simple part when it is one body without children). */
+  const build = (c: CompState) => {
+    const bs = bodiesOf(c);
+    const ks = kids(c.id).filter(hasContent);
+    if (bs.length === 1 && !ks.length) return part(local(bs[0], c.xf), c.name);
+    const asm = tool.NewShape();
+    setName(asm, c.name);
+    for (const b of bs) {
+      const p = part(local(b, c.xf), nameOf(b));
+      const id = locOf(O, M_ID);
+      setName(tool.AddComponent(asm, p, id), nameOf(b));
+      id.delete();
+    }
+    for (const k of ks) {
+      const l = locOf(O, mMul(mInv(c.xf), k.xf));
+      setName(tool.AddComponent(asm, build(k), l), k.name);
+      l.delete();
+    }
+    return asm;
+  };
+  for (const c of kids(null).filter(hasContent)) {
+    const l = locOf(O, c.xf);
+    setName(tool.AddComponent(root, build(c), l), c.name);
+    l.delete();
+  }
+  for (const b of bodies.filter((x) => !x.comp)) {
+    const id = locOf(O, M_ID);
+    setName(tool.AddComponent(root, part(b.shape, nameOf(b)), id), nameOf(b));
+    id.delete();
+  }
+  tool.UpdateAssemblies();
+  const w = new O.STEPCAFControl_Writer();
+  w.SetNameMode(true);
+  O.Interface_Static.SetIVal('write.step.schema', 5);
+  O.Interface_Static.SetCVal('write.step.unit', 'MM');
+  const path = '/export_asm.step';
+  const pr = new O.Message_ProgressRange();
+  const ok = w.Perform(doc, path, pr);
+  w.delete();
+  pr.delete();
+  owned.forEach((x) => x.delete());
+  doc.delete();
+  if (!ok) throw new Error('STEP assembly export failed');
+  const data = FS.readFile(path);
+  FS.unlink(path);
+  return data;
 }

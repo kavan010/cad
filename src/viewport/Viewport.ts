@@ -56,6 +56,12 @@ import { PlaneLayer, type PlaneDisplay } from './planes';
 import { dimText, overlayItems } from './sketchItems';
 import { SketchLayer, type PassiveSketchInput } from './sketchView';
 import { ViewCube } from './viewcube';
+import { GhostLayer, InterfaceLayer } from './componentLayers';
+import { seatTransform, snapPoint } from '../library/placement';
+import { cancelPlacement, commitPlacement, componentBodyIds, componentCenter, componentInstances, componentOfBody, endTransform, startTransform, transformComponent, updatePlacing } from '../state/components';
+import { GIZMO_AXIS, TransformGizmo, type GizmoHandle } from './transformGizmo';
+import { mRot, mTrans, type M34 } from '../core/xform';
+import { Matrix4 } from 'three';
 
 type ContextHandler = (x: number, y: number, target: SelItem | null) => void;
 
@@ -90,6 +96,21 @@ export class Viewport {
   private sketches: SketchLayer;
   private planes: PlaneLayer;
   private manip = new ArrowManipulators();
+  private ghost = new GhostLayer();
+  private gizmo = new TransformGizmo();
+  private gizmoHud: HTMLDivElement;
+  private gizmoTarget: string | null = null;
+  private gizmoDrag: {
+    handle: GizmoHandle;
+    fid: string;
+    ids: string[];
+    center: Vector3;
+    start: number | Vector3;
+    lastAngle: number;
+    turns: number;
+    delta: M34;
+  } | null = null;
+  private ifaces = new InterfaceLayer();
   private overlay: SketchOverlay;
   private viewCube: ViewCube;
   private headlight = new DirectionalLight(0xffffff, 1.7);
@@ -132,7 +153,7 @@ export class Viewport {
     this.bodies = new BodyLayer(this.picker);
     this.sketches = new SketchLayer(this.picker);
     this.planes = new PlaneLayer(this.picker);
-    this.scene.add(this.grid.mesh, this.bodies.group, this.bodies.overlay, this.sketches.group, this.planes.group, this.manip.group, this.section.group);
+    this.scene.add(this.grid.mesh, this.bodies.group, this.bodies.overlay, this.sketches.group, this.planes.group, this.manip.group, this.section.group, this.ghost.group, this.ifaces.group, this.gizmo.group);
     this.picker.scene.add(this.bodies.pickGroup, this.sketches.pickGroup, this.planes.pickGroup);
     this.overlay = new SketchOverlay(host, {
       hover: (id) => {
@@ -153,7 +174,13 @@ export class Viewport {
     this.boxEl = document.createElement('div');
     this.boxEl.className = 'box-select';
     host.appendChild(this.boxEl);
+    this.gizmoHud = document.createElement('div');
+    this.gizmoHud.className = 'gizmo-hud';
+    host.appendChild(this.gizmoHud);
     this.viewCube = new ViewCube(host, (dir) => {
+      // a cube face (not an edge or corner) gives a flat, straight-on view
+      const axes = [dir.x, dir.y, dir.z].filter((v) => Math.abs(v) > 1e-6).length;
+      this.cam.setFlat(axes === 1 || !!this.sketchId);
       this.cam.animateTo({ quat: quatFromDirection(dir) });
       this.cam.fit(this.sceneBox(), { quat: quatFromDirection(dir) });
     });
@@ -223,6 +250,20 @@ export class Viewport {
       this.flags.edit = true;
       this.updateHint();
     }
+    if (s.placing !== p.placing) {
+      if (!s.placing) this.ghost.clear();
+      else {
+        this.ghost.setParts(s.placing.parts);
+        this.ghost.setTransform(s.placing.xf);
+        if (!p.placing || s.placing.parts !== p.placing.parts || s.placing.base !== p.placing.base || s.placing.spin !== p.placing.spin || s.placing.angle !== p.placing.angle) {
+          const m = this.lastMouse;
+          if (m && (!p.placing || s.placing.parts !== p.placing.parts || s.placing.base !== p.placing.base || s.placing.spin !== p.placing.spin || s.placing.angle !== p.placing.angle)) queueMicrotask(() => this.placeAt(m.x, m.y));
+        }
+      }
+      this.canvas.style.cursor = s.placing ? 'copy' : 'default';
+    }
+    if (s.selection !== p.selection || s.regen !== p.regen || s.showInterfaces !== p.showInterfaces || s.feature !== p.feature || s.mode !== p.mode) this.syncInterfaces();
+    if (s.transforming !== p.transforming || s.regen !== p.regen || s.selection !== p.selection || s.mode !== p.mode || s.feature !== p.feature) this.syncGizmo(s);
     if (s.feature !== p.feature) {
       this.syncManipulators();
       const t = s.feature?.draft.type;
@@ -234,6 +275,8 @@ export class Viewport {
   private enterSketchMode(id: string | null) {
     this.sketchId = id;
     this.overlay.clear();
+    // sketches are drawn on a flat, orthographic view (like Fusion)
+    this.cam.setFlat(!!id, !!id);
     if (!id) {
       this.frameRef = null;
       this.grid.setFrame(null);
@@ -753,6 +796,7 @@ export class Viewport {
     this.fill.position.copy(cam.position).addScaledVector(right, this.cam.distance * 1.2).addScaledVector(up, -this.cam.distance * 0.3);
     this.fill.target.position.copy(this.cam.target);
     this.manip.update(this.cam);
+    this.gizmo.update(this.cam);
     r.render(this.scene, cam);
     this.overlay.updatePositions((p) => this.cam.project(toV3(p)));
     this.viewCube.sync(this.cam.quat);
@@ -825,7 +869,7 @@ export class Viewport {
   private allowedFor(s: AppState): ((t: PickTarget) => boolean) | null {
     const bodyHidden = (id: string) => !!s.regen?.bodies.find((b) => b.id === id)?.hidden;
     const visibleBody = (t: PickTarget) => !('body' in t) || !bodyHidden((t as { body: string }).body);
-    if (s.mode.kind === 'sketch') return null;
+    if (s.mode.kind === 'sketch' || s.mode.kind === 'place') return null;
     if (s.mode.kind === 'pickPlane') return (t) => t.kind === 'plane' || (t.kind === 'face' && this.isPlanarFace(t.body, t.index));
     if (s.mode.kind === 'measure') return (t) => (t.kind === 'face' || t.kind === 'edge' || t.kind === 'vertex') && visibleBody(t);
     if (s.feature) {
@@ -932,6 +976,237 @@ export class Viewport {
     item = this.asBodyPick(s, item);
     setHover(item);
     this.canvas.style.cursor = item ? 'pointer' : 'default';
+  }
+
+  // ---------- component move / rotate gizmo ----------
+
+  private syncGizmo(s: AppState) {
+    let fid = s.transforming;
+    if (fid && (s.feature || s.mode.kind !== 'model' || !s.doc?.features.some((f) => f.id === fid))) fid = null;
+    // the gizmo follows the selection: another component takes it over, anything else ends it
+    if (fid && s.selection.length && !this.gizmoDrag) {
+      const comps = new Set(
+        s.selection.flatMap((it) => {
+          if (it.kind === 'feature') return [it.id];
+          if (it.kind === 'body' || it.kind === 'face' || it.kind === 'edge' || it.kind === 'vertex') {
+            const c = s.regen?.bodies.find((b) => b.id === it.body)?.comp;
+            return c ? [c.split(':')[0]] : ['__other'];
+          }
+          return ['__other'];
+        }),
+      );
+      const own = comps.has(fid);
+      const other = [...comps].find((c) => c !== fid && c !== '__other' && s.doc?.features.some((f) => f.id === c && f.type === 'component' && f.parent !== fid));
+      if (other && !own) queueMicrotask(() => startTransform(other));
+      else if (!own) queueMicrotask(endTransform);
+    } else if (fid && !s.selection.length && !this.gizmoDrag) queueMicrotask(endTransform);
+    this.gizmoTarget = fid;
+    if (this.gizmoDrag) return;
+    const c = fid ? componentCenter(fid) : null;
+    this.gizmo.show(c ? toV3(c) : null);
+    this.requestRender();
+  }
+
+  private beginGizmoDrag(handle: GizmoHandle, fid: string, o: Vector3, d: Vector3) {
+    const center = this.gizmo.center.clone();
+    let start: number | Vector3 = 0;
+    let lastAngle = 0;
+    if (handle[0] === 't') {
+      const axis = GIZMO_AXIS[handle[1] as 'x' | 'y' | 'z'];
+      start = ArrowManipulators.axisParam({ id: handle, base: center, dir: axis, value: 0 }, o, d) ?? 0;
+    } else {
+      const n = this.gizmoPlaneNormal(handle);
+      const p = this.rayPlane(o, d, center, n);
+      start = p ?? center.clone();
+      if (handle[0] === 'r' && p) lastAngle = this.ringAngle(handle, p, center);
+    }
+    this.gizmoDrag = { handle, fid, ids: componentBodyIds(fid), center, start, lastAngle, turns: 0, delta: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] };
+    this.gizmo.setActive(handle);
+    this.canvas.style.cursor = 'grabbing';
+  }
+
+  private gizmoPlaneNormal(h: GizmoHandle): Vector3 {
+    if (h === 'pxy' || h === 'rz') return GIZMO_AXIS.z;
+    if (h === 'pxz' || h === 'ry') return GIZMO_AXIS.y;
+    return GIZMO_AXIS.x;
+  }
+
+  private rayPlane(o: Vector3, d: Vector3, p0: Vector3, n: Vector3): Vector3 | null {
+    const den = n.dot(d);
+    if (Math.abs(den) < 1e-9) return null;
+    const t = p0.clone().sub(o).dot(n) / den;
+    return t > 0 ? o.clone().addScaledVector(d, t) : null;
+  }
+
+  private ringAngle(h: GizmoHandle, p: Vector3, c: Vector3): number {
+    const n = this.gizmoPlaneNormal(h);
+    const u = Math.abs(n.x) < 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
+    u.sub(n.clone().multiplyScalar(u.dot(n))).normalize();
+    const v = n.clone().cross(u);
+    const r = p.clone().sub(c);
+    return Math.atan2(r.dot(v), r.dot(u));
+  }
+
+  private dragGizmo(o: Vector3, d: Vector3, free: boolean, x: number, y: number) {
+    const g = this.gizmoDrag;
+    if (!g) return;
+    const wpp = this.cam.worldPerPixel(g.center);
+    const step = free ? 0 : Math.pow(10, Math.floor(Math.log10(Math.max(wpp * 6, 1e-6))));
+    const snap = (v: number) => (step ? Math.round(v / step) * step : v);
+    const units = getState().doc?.units ?? 'mm';
+    let label = '';
+    if (g.handle[0] === 't') {
+      const a = g.handle[1] as 'x' | 'y' | 'z';
+      const axis = GIZMO_AXIS[a];
+      const t = ArrowManipulators.axisParam({ id: g.handle, base: g.center, dir: axis, value: 0 }, o, d);
+      if (t === null) return;
+      const dist = snap(t - (g.start as number));
+      g.delta = mTrans([axis.x * dist, axis.y * dist, axis.z * dist]);
+      label = `${a.toUpperCase()} ${dist >= 0 ? '+' : ''}${formatLength(dist, units)}`;
+    } else if (g.handle[0] === 'p') {
+      const n = this.gizmoPlaneNormal(g.handle);
+      const p = this.rayPlane(o, d, g.center, n);
+      if (!p) return;
+      const v = p.sub(g.start as Vector3);
+      const [a1, a2] = g.handle === 'pxy' ? ['x', 'y'] : g.handle === 'pxz' ? ['x', 'z'] : ['y', 'z'];
+      const d1 = snap(v.dot(GIZMO_AXIS[a1 as 'x'])),
+        d2 = snap(v.dot(GIZMO_AXIS[a2 as 'x']));
+      const t = GIZMO_AXIS[a1 as 'x'].clone().multiplyScalar(d1).addScaledVector(GIZMO_AXIS[a2 as 'x'], d2);
+      g.delta = mTrans([t.x, t.y, t.z]);
+      label = `${a1.toUpperCase()} ${formatLength(d1, units)}  ${a2.toUpperCase()} ${formatLength(d2, units)}`;
+    } else {
+      const p = this.rayPlane(o, d, g.center, this.gizmoPlaneNormal(g.handle));
+      if (!p) return;
+      const a = this.ringAngle(g.handle, p, g.center);
+      // unwrap so the rotation can go past ±180°
+      let da = a - g.lastAngle;
+      if (da > Math.PI) da -= 2 * Math.PI;
+      if (da < -Math.PI) da += 2 * Math.PI;
+      g.turns += da;
+      g.lastAngle = a;
+      const st = free ? Math.PI / 180 : Math.PI / 12;
+      const ang = Math.round(g.turns / st) * st;
+      const axis = GIZMO_AXIS[g.handle[1] as 'x' | 'y' | 'z'];
+      g.delta = mRot([g.center.x, g.center.y, g.center.z], [axis.x, axis.y, axis.z], ang);
+      label = `R${g.handle[1]} ${formatAngle(ang)}`;
+    }
+    const m = g.delta;
+    const m4 = new Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
+    this.bodies.setTempTransform(g.ids, m4);
+    this.ifaces.group.matrixAutoUpdate = false;
+    this.ifaces.group.matrix.copy(m4);
+    this.ifaces.group.matrixWorldNeedsUpdate = true;
+    this.gizmo.displayAt(g.center.clone().applyMatrix4(m4));
+    this.gizmoHud.textContent = label;
+    this.gizmoHud.style.display = 'block';
+    this.gizmoHud.style.left = `${x + 16}px`;
+    this.gizmoHud.style.top = `${y + 16}px`;
+    this.requestRender();
+  }
+
+  private endGizmoDrag() {
+    const g = this.gizmoDrag;
+    this.gizmoDrag = null;
+    this.gizmo.setActive(null);
+    this.gizmoHud.style.display = 'none';
+    this.canvas.style.cursor = 'default';
+    this.ifaces.group.matrix.identity();
+    this.ifaces.group.matrixWorldNeedsUpdate = true;
+    if (!g) return;
+    const moved = g.delta.some((v, i) => Math.abs(v - [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0][i]) > 1e-9);
+    if (!moved) {
+      this.bodies.setTempTransform([], null);
+      this.syncGizmo(getState());
+      return;
+    }
+    // keep showing the moved bodies until the regenerated ones arrive
+    this.gizmo.show(g.center.clone().applyMatrix4(new Matrix4().set(g.delta[0], g.delta[1], g.delta[2], g.delta[3], g.delta[4], g.delta[5], g.delta[6], g.delta[7], g.delta[8], g.delta[9], g.delta[10], g.delta[11], 0, 0, 0, 1)));
+    transformComponent(g.fid, g.delta, g.handle[0] === 'r' ? 'Rotate component' : 'Move component');
+  }
+
+  // ---------- component placement ----------
+
+  /** Seat the placement ghost on the face under the cursor, or on the ground grid. */
+  private placeAt(x: number, y: number, ev?: { ctrlKey?: boolean; metaKey?: boolean }) {
+    const st = getState();
+    const p = st.placing;
+    if (!p || !p.bbox) return;
+    const { o, d } = this.cam.ray(x, y);
+    this.ray.set(o, d);
+    const skip = p.req.feature;
+    const comps = new Map((st.regen?.bodies ?? []).map((b) => [b.id, b.comp ?? '']));
+    const meshes = this.bodies.meshes().filter((m) => !skip || !(comps.get(m.userData.bodyId as string) ?? '').split(':')[0].startsWith(skip));
+    const hit = this.ray.intersectObjects(meshes, false)[0];
+    let point: V3 | null = null;
+    let normal: V3 = [0, 0, 1];
+    let onFace = false;
+    if (hit?.face) {
+      const n = hit.face.normal.clone();
+      if (n.dot(d) > 0) n.negate();
+      point = [hit.point.x, hit.point.y, hit.point.z];
+      normal = [n.x, n.y, n.z];
+      onFace = true;
+    } else if (Math.abs(d.z) > 1e-9) {
+      const t = -o.z / d.z;
+      if (t > 0) point = snapPoint([o.x + d.x * t, o.y + d.y * t, 0], ev?.ctrlKey || ev?.metaKey ? 0 : this.gridMinor);
+    }
+    if (!point) {
+      if (p.xf) updatePlacing({ xf: null });
+      return;
+    }
+    updatePlacing({ xf: seatTransform(p.bbox, p.base, p.spin, point, normal, p.angle), onFace });
+  }
+
+  private placementKey(ev: KeyboardEvent): boolean {
+    const p = getState().placing!;
+    const k = ev.key;
+    if (k === 'Escape') {
+      cancelPlacement();
+      return true;
+    }
+    if (k === 'r' || k === 'R') {
+      updatePlacing({ spin: p.spin + (ev.shiftKey ? -1 : 1) });
+      return true;
+    }
+    if (k === 'Tab') {
+      ev.preventDefault();
+      updatePlacing({ base: p.base + (ev.shiftKey ? 5 : 1), spin: 0 });
+      return true;
+    }
+    if (k === '[' || k === ']') {
+      updatePlacing({ angle: p.angle + ((k === ']' ? 1 : -1) * 15 * Math.PI) / 180 });
+      return true;
+    }
+    if (k === 'Enter') {
+      if (p.bbox) commitPlacement(p.xf ?? seatTransform(p.bbox, p.base, p.spin, [0, 0, 0], [0, 0, 1], p.angle), ev.shiftKey);
+      return true;
+    }
+    return false;
+  }
+
+  /** Interface markers (holes, connectors, shafts, keep-outs) of selected components. */
+  private syncInterfaces() {
+    const s = getState();
+    if (!s.showInterfaces || !s.regen || s.mode.kind === 'sketch' || s.placing) {
+      this.ifaces.set([], 'none', 1);
+      this.requestRender();
+      return;
+    }
+    const ids = new Set<string>();
+    for (const it of s.selection) {
+      if (it.kind === 'body' || it.kind === 'face' || it.kind === 'edge') {
+        const comp = s.regen.bodies.find((b) => b.id === it.body)?.comp;
+        if (comp) ids.add(comp.split(':')[0]);
+      } else if (it.kind === 'feature') ids.add(it.id);
+    }
+    if (s.feature?.draft.type === 'component') ids.add(s.feature.draft.id);
+    const list = componentInstances().filter((c) => ids.has(c.feature) && c.id === c.feature);
+    this.ifaces.set(
+      list.map((c) => c.interfaces),
+      `${[...ids].join(',')}|${list.map((c) => c.xf.join(',')).join(';')}|${Math.round(this.cam.sceneRadius)}`,
+      Math.max(1, this.cam.sceneRadius * 0.03),
+    );
+    this.requestRender();
   }
 
   // ---------- manipulators ----------
@@ -1183,6 +1458,17 @@ export class Viewport {
     this.press = { x, y, button: ev.button, shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey, alt: ev.altKey, moved: false, nav: nav.now, navArmed: nav.armed, pivot: null, manip: null, manipStart: 0 };
     if (nav.now || nav.armed) this.press.pivot = nav.now === 'orbit' || nav.armed === 'orbit' ? this.orbitPivot(x, y) : null;
     if (nav.now) return;
+    if (ev.button === 0 && this.gizmo.visible && !s.feature && !s.placing) {
+      const { o, d } = this.cam.ray(x, y);
+      this.ray.set(o, d);
+      const h = this.gizmo.hit(this.ray);
+      if (h && this.gizmoTarget) {
+        this.press.navArmed = null;
+        this.press.manip = 'gizmo';
+        this.beginGizmoDrag(h, this.gizmoTarget, o, d);
+        return;
+      }
+    }
     if (ev.button === 0) {
       if (s.feature) {
         const { o, d } = this.cam.ray(x, y);
@@ -1243,6 +1529,11 @@ export class Viewport {
         this.flags.overlay = true;
         return;
       }
+      if (pr.manip === 'gizmo') {
+        const { o, d } = this.cam.ray(x, y);
+        this.dragGizmo(o, d, ev.shiftKey, x, y);
+        return;
+      }
       if (pr.manip) {
         const spec = this.manip.specs.find((a) => a.id === pr.manip);
         if (spec) {
@@ -1250,6 +1541,21 @@ export class Viewport {
           const t = ArrowManipulators.axisParam(spec, o, d);
           if (t !== null) this.dragManip(spec.id, t, ev.shiftKey);
         }
+        return;
+      }
+    }
+    if (s.placing && !pr) {
+      this.placeAt(x, y, ev);
+      return;
+    }
+    if (!pr && this.gizmo.visible) {
+      const { o, d } = this.cam.ray(x, y);
+      this.ray.set(o, d);
+      const h = this.gizmo.hit(this.ray);
+      if (this.gizmo.setHover(h)) this.requestRender();
+      if (h) {
+        this.canvas.style.cursor = 'grab';
+        if (s.hover) setHover(null);
         return;
       }
     }
@@ -1311,11 +1617,24 @@ export class Viewport {
       this.flags.edit = this.flags.overlay = true;
       return;
     }
+    if (pr.manip === 'gizmo') {
+      this.endGizmoDrag();
+      return;
+    }
     if (pr.manip) {
       this.syncManipulators();
       return;
     }
     const s = getState();
+    if (s.placing) {
+      if (ev.button === 2 && !pr.moved) cancelPlacement();
+      else if (ev.button === 0 && !pr.moved) {
+        this.placeAt(x, y, ev);
+        const cur = getState().placing;
+        if (cur?.xf) commitPlacement(cur.xf, ev.shiftKey);
+      }
+      return;
+    }
     if (ev.button === 2) {
       if (s.sketch && this.tool && this.tool.context()) {
         this.flags.edit = true;
@@ -1382,6 +1701,10 @@ export class Viewport {
       this.fitAll();
       return;
     }
+    if ((item.kind === 'face' || item.kind === 'edge') && componentOfBody(item.body)) {
+      startTransform(componentOfBody(item.body)!.id);
+      return;
+    }
     if (item.kind === 'face' || item.kind === 'edge') select({ kind: 'body', body: item.body }, 'replace');
     else if (item.kind === 'profile' || item.kind === 'sketch') editFeature(item.sketch);
     else if (item.kind === 'plane' && s.doc?.features.some((f) => f.id === item.plane)) editFeature(item.plane);
@@ -1390,6 +1713,11 @@ export class Viewport {
   /** Keyboard routing for the active tool; returns true when handled. */
   handleKey(ev: KeyboardEvent): boolean {
     const s = getState();
+    if (s.placing) return this.placementKey(ev);
+    if (s.transforming && ev.key === 'Escape' && !this.gizmoDrag) {
+      endTransform();
+      return true;
+    }
     if (s.sketch && this.tool) {
       if (ev.key === 'Escape') {
         if (this.tool.cancel()) {
@@ -1494,6 +1822,7 @@ export class Viewport {
   // ---------- view commands ----------
 
   setView(v: ViewName) {
+    this.cam.setFlat(v !== 'iso' || !!this.sketchId);
     this.cam.fit(this.sceneBox(), { quat: viewQuat(v) });
   }
 

@@ -61,6 +61,23 @@ export interface BodyResult {
   volume: number;
   area: number;
   bbox: [V3, V3];
+  /** Owning component instance (assembly node). */
+  comp?: string;
+  /** Default appearance from the component recipe. */
+  color?: string;
+  material?: string;
+}
+
+/** Evaluated component instance (assembly tree node). */
+export interface ComponentResult {
+  id: string;
+  feature: string;
+  name: string;
+  parent: string | null;
+  /** Current local-to-world transform (row-major 3x4). */
+  xf: number[];
+  /** Bodies owned directly by this node. */
+  bodies: string[];
 }
 
 export interface SketchResult {
@@ -104,6 +121,7 @@ export interface RegenResult {
   planes: Record<string, Frame>;
   status: Record<string, FeatureStatus>;
   tools: ToolPreview[];
+  components: ComponentResult[];
   ms: number;
 }
 
@@ -151,11 +169,38 @@ export interface InterferenceResult {
   checked: number;
 }
 
+/** Preview meshes of one component in its own (local) frame. */
+export interface ComponentMeshRequest {
+  feature: import('../doc/types').ComponentFeature;
+}
+
+export interface ComponentMeshResult {
+  parts: { name: string; color: string | null; mesh: BodyMesh }[];
+  bbox: [V3, V3];
+  status: FeatureStatus;
+}
+
+export interface LineageRequest {
+  doc: CadDocument;
+  bodies: string[];
+}
+
+export interface LineageResult {
+  /** Feature ids (timeline order) whose history produces the bodies. */
+  features: string[];
+  /** Evaluating only those features yields exactly the requested bodies. */
+  exact: boolean;
+  /** Other bodies that history would also create. */
+  extra: string[];
+}
+
 export type WorkerRequest =
   | { id: number; type: 'regen'; req: RegenRequest }
   | { id: number; type: 'export'; req: ExportRequest }
   | { id: number; type: 'measure'; req: MeasureRequest }
   | { id: number; type: 'interference'; req: InterferenceRequest }
+  | { id: number; type: 'componentMesh'; req: ComponentMeshRequest }
+  | { id: number; type: 'lineage'; req: LineageRequest }
   | { id: number; type: 'reset' };
 
 export type WorkerMessage =

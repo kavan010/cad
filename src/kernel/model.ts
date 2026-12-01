@@ -21,14 +21,26 @@ export interface SketchEval {
   _arr?: Arrangement;
 }
 
+/** A component instance in the evaluated model (assembly tree node). */
+export interface CompState {
+  id: string;
+  /** Feature that inserted it. */
+  feature: string;
+  name: string;
+  parent: string | null;
+  /** Current transform of the component's local frame (row-major 3x4). */
+  xf: number[];
+}
+
 export interface ModelState {
   bodies: BodyState[];
   sketches: Map<string, SketchEval>;
   planes: Map<string, Frame>;
   bodySeq: number;
+  comps: Map<string, CompState>;
 }
 
-export const emptyState = (): ModelState => ({ bodies: [], sketches: new Map(), planes: new Map(), bodySeq: 0 });
+export const emptyState = (): ModelState => ({ bodies: [], sketches: new Map(), planes: new Map(), bodySeq: 0, comps: new Map() });
 
 export function sketchArrangement(se: SketchEval): Arrangement {
   if (!se._arr) se._arr = buildArrangement(curvesFromSketch(se.data));

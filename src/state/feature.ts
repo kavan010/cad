@@ -27,7 +27,7 @@ import { getState, setState, toast, type FeatureSession, type SelItem } from './
 // Feature creation / editing sessions with live preview.
 // ---------------------------------------------------------------------------
 
-export type CreatableFeature = Exclude<Feature['type'], 'sketch' | 'import'>;
+export type CreatableFeature = Exclude<Feature['type'], 'sketch' | 'import' | 'component'>;
 
 export const DEFAULT_INPUT: Record<Feature['type'], string | null> = {
   sketch: null,
@@ -47,6 +47,7 @@ export const DEFAULT_INPUT: Record<Feature['type'], string | null> = {
   import: null,
   move: 'bodies',
   joint: 'moving',
+  component: null,
 };
 
 export type PickWant = 'profile' | 'sketch' | 'line' | 'edge' | 'axisEdge' | 'face' | 'planarFace' | 'plane' | 'body';
@@ -59,6 +60,7 @@ export function featureWants(fs: FeatureSession): Set<PickWant> {
   switch (d.type) {
     case 'sketch':
     case 'import':
+    case 'component':
       return w();
     case 'extrude':
       return inp === 'targets' ? w('body') : w('profile', 'planarFace');

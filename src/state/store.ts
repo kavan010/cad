@@ -2,7 +2,9 @@ import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import type { Frame, V2, V3 } from '../core/math';
 import type { CadDocument, Feature, PlaneRef } from '../doc/types';
-import type { BodyMesh, FeatureStatus, InterferenceResult, MeasureResult, SketchResult, ToolPreview } from '../kernel/protocol';
+import type { BodyMesh, ComponentResult, FeatureStatus, InterferenceResult, MeasureResult, SketchResult, ToolPreview } from '../kernel/protocol';
+import type { ComponentGeometry, ComponentOrigin } from '../doc/types';
+import type { ComponentSpec } from '../library/types';
 import type { SolveResult } from '../sketch/solver';
 import type { SketchData } from '../sketch/types';
 
@@ -53,6 +55,11 @@ export interface BodyView {
   hidden: boolean;
   color: string | null;
   material: string | null;
+  /** Owning component instance, if any. */
+  comp: string | null;
+  /** Defaults from the kernel (component recipe colours / materials). */
+  kernelColor: string | null;
+  kernelMaterial: string | null;
 }
 
 export interface RegenView {
@@ -61,8 +68,41 @@ export interface RegenView {
   planes: Record<string, Frame>;
   status: Record<string, FeatureStatus>;
   tools: ToolPreview[];
+  components: ComponentResult[];
   ms: number;
   forDoc: CadDocument;
+}
+
+/** What a placement session inserts (or, with `feature`, repositions). */
+export interface InsertRequest {
+  spec: ComponentSpec;
+  geometry: ComponentGeometry;
+  origin: ComponentOrigin;
+  parent: string | null;
+  /** Library entry key (recent list). */
+  key?: string;
+  /** Reposition this existing component instead of inserting. */
+  feature?: string;
+}
+
+export interface PlacingState {
+  req: InsertRequest;
+  label: string;
+  /** Preview meshes in the component's local frame (null while loading). */
+  parts: { mesh: BodyMesh; color: string | null }[] | null;
+  bbox: [V3, V3] | null;
+  base: number;
+  spin: number;
+  /** Fine rotation about the surface normal (radians). */
+  angle: number;
+  /** Keep placing copies after each click. */
+  multi: boolean;
+  /** Current candidate transform (row-major 3x4) or null when off-surface. */
+  xf: number[] | null;
+  /** Surface the ghost sits on. */
+  onFace: boolean;
+  count: number;
+  error?: string;
 }
 
 export type SketchToolId =
@@ -107,7 +147,7 @@ export interface FeatureSession {
   input: string | null;
 }
 
-export type Mode = { kind: 'model' } | { kind: 'sketch' } | { kind: 'feature' } | { kind: 'pickPlane' } | { kind: 'measure' };
+export type Mode = { kind: 'model' } | { kind: 'sketch' } | { kind: 'feature' } | { kind: 'pickPlane' } | { kind: 'measure' } | { kind: 'place' };
 
 export interface InterferenceState {
   pairs: InterferenceResult['pairs'];
@@ -209,6 +249,18 @@ export interface AppState {
   lastSketch: string | null;
   /** Floating input bound to the feature being edited. */
   featureHud: { x: number; y: number; key: string; label: string; kind: 'length' | 'angle' } | null;
+  /** Component placement session. */
+  placing: PlacingState | null;
+  /** Component library panel. */
+  libraryOpen: boolean;
+  /** Query handed to the library panel (from the command palette). */
+  libraryQuery: string;
+  /** Show component interfaces (holes, connectors…) in the viewport. */
+  showInterfaces: boolean;
+  /** Small modal dialogs. */
+  dialog: 'url' | 'bom' | 'submit' | null;
+  /** Component shown with the move / rotate gizmo. */
+  transforming: string | null;
 }
 
 const PREFS_KEY = 'cadgod.prefs';
@@ -267,6 +319,12 @@ export const store = createStore<AppState>()(() => ({
   selAnchor: null,
   featureHud: null,
   lastSketch: null,
+  placing: null,
+  libraryOpen: false,
+  libraryQuery: '',
+  showInterfaces: true,
+  dialog: null,
+  transforming: null,
 }));
 
 export const getState = store.getState;

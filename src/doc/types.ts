@@ -1,5 +1,7 @@
 import type { V2, V3 } from '../core/math';
+import type { Placement } from '../core/xform';
 import type { LengthUnit } from '../core/units';
+import type { ComponentSpec } from '../library/types';
 import type { EdgeRef, SketchData } from '../sketch/types';
 
 // ---------------------------------------------------------------------------
@@ -222,7 +224,58 @@ export interface ImportFeature extends FeatureBase {
   hash: string;
 }
 
+/** Where a component came from (kept for attribution and "update from library"). */
+export type ComponentOrigin =
+  | { kind: 'library'; provider: string; family: string; variant?: Record<string, string | number> }
+  | { kind: 'file'; fileName: string; format: string; url?: string; size?: number }
+  | { kind: 'design'; docId: string; name: string; source: 'community' | 'local' }
+  | { kind: 'clipboard'; fromDoc: string; fromName: string }
+  | { kind: 'group' };
+
+/** Assembly structure of an imported file (names, nesting, which solids belong where). */
+export interface ComponentNode {
+  name: string;
+  /** Indices into the file's solids (in reading order) owned directly by this node. */
+  solids: number[];
+  children: ComponentNode[];
+  /** Instance transform relative to the parent (row-major 3x4), informational. */
+  xf?: number[];
+  meta?: Record<string, string>;
+}
+
+/** Embedded design: a full feature history evaluated as one component. */
+export interface EmbeddedDesign {
+  name: string;
+  units: LengthUnit;
+  features: Feature[];
+  bodies: Record<string, BodyOverride>;
+}
+
+export type ComponentGeometry =
+  /** Generated from the spec's part recipes. */
+  | { kind: 'recipe' }
+  /** Exact geometry from a file. `data` is encoded (see exchange/codec). */
+  | { kind: 'file'; format: 'step' | 'brep' | 'mesh' | 'iges'; data: string; hash: string; tree?: ComponentNode }
+  | { kind: 'design'; design: EmbeddedDesign; hash: string }
+  /** Empty assembly container. */
+  | { kind: 'group' };
+
+/**
+ * A component instance: an assembly entity with identity, metadata,
+ * placement and a parent in the assembly tree. Its bodies move together.
+ */
+export interface ComponentFeature extends FeatureBase {
+  type: 'component';
+  origin: ComponentOrigin;
+  spec: ComponentSpec;
+  geometry: ComponentGeometry;
+  placement: Placement;
+  /** Parent component (assembly) id, or null for the top level. */
+  parent: string | null;
+}
+
 export type Feature =
+  | ComponentFeature
   | MoveFeature
   | JointFeature
   | ImportFeature
@@ -283,6 +336,7 @@ export const FEATURE_LABELS: Record<FeatureType, string> = {
   import: 'Import',
   move: 'Move',
   joint: 'Joint',
+  component: 'Component',
 };
 
 export const activeCount = (doc: CadDocument) => (doc.marker === null ? doc.features.length : Math.min(doc.marker, doc.features.length));

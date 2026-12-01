@@ -62,7 +62,15 @@ export class CameraController {
   target = new Vector3(0, 0, 0);
   quat = viewQuat('iso');
   distance = 260;
-  useOrtho = false;
+  /** User preference (perspective / orthographic). */
+  preferOrtho = false;
+  /** Flat, distortion-free view while sketching or looking straight at a cube face. */
+  flat = false;
+  /** While locked (sketching), orbiting keeps the flat view. */
+  flatLocked = false;
+  get useOrtho() {
+    return this.preferOrtho || this.flat;
+  }
   width = 1;
   height = 1;
   sceneRadius = 100;
@@ -160,6 +168,11 @@ export class CameraController {
 
   orbit(dx: number, dy: number, pivot?: Vector3) {
     this.stopAnim();
+    // orbiting away from a straight-on view returns to the normal projection
+    if (this.flat && !this.flatLocked) {
+      this.flat = false;
+      this.changed();
+    }
     const k = 0.0065;
     // copy: the pivot may be the target itself, which is modified below
     const p = (pivot ?? this.target).clone();
@@ -203,7 +216,14 @@ export class CameraController {
   }
 
   setProjection(ortho: boolean) {
-    this.useOrtho = ortho;
+    this.preferOrtho = ortho;
+    this.changed();
+  }
+
+  setFlat(flat: boolean, locked = this.flatLocked) {
+    this.flatLocked = locked;
+    if (this.flat === flat) return;
+    this.flat = flat;
     this.changed();
   }
 

@@ -184,6 +184,23 @@ export function setBodyColor(id: string, color: string | null) {
   refreshBodyOverrides();
 }
 
+export function setBodiesHidden(ids: string[], hidden: boolean) {
+  if (!ids.length) return;
+  commit(hidden ? 'Hide component' : 'Show component', (d) => {
+    for (const id of ids) d.bodies[id] = { ...(d.bodies[id] ?? {}), hidden };
+  });
+  refreshBodyOverrides();
+}
+
+export function isolateBodies(ids: string[]) {
+  const bodies = getState().regen?.bodies ?? [];
+  const keep = new Set(ids);
+  commit('Isolate', (d) => {
+    for (const b of bodies) d.bodies[b.id] = { ...(d.bodies[b.id] ?? {}), hidden: !keep.has(b.id) };
+  });
+  refreshBodyOverrides();
+}
+
 export function showAllBodies() {
   commit('Show all bodies', (d) => {
     for (const k of Object.keys(d.bodies)) d.bodies[k] = { ...d.bodies[k], hidden: false };

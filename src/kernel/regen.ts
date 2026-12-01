@@ -4,6 +4,9 @@ import type { SketchData } from '../sketch/types';
 import { evalChamfer, evalCombine, evalExtrude, evalFillet, evalPlane, evalSketch, FeatureError, type StepOutput } from './features';
 import { cloneMesh, meshBody } from './mesh';
 import { evalHole, evalImport, evalJoint, evalMove, evalLoft, evalMirror, evalPattern, evalPressPull, evalRevolve, evalShell, evalSweep } from './advanced';
+import { copyShape, evalComponent, type ComponentContext } from './component';
+import type { EmbeddedDesign } from '../doc/types';
+import type { ComponentResult } from './protocol';
 import { emptyState, type ModelState } from './model';
 import { disposeBody, type BodyState } from './naming';
 import { areaOf, occError, volumeOf } from './occ';
@@ -100,11 +103,33 @@ export class Regenerator {
         return evalMove(f, st, stepKey);
       case 'joint':
         return evalJoint(f, st, stepKey);
+      case 'component':
+        return evalComponent(f, st, stepKey, this.componentContext);
     }
   }
 
+  /** Embedded designs are evaluated by a nested regenerator and copied out. */
+  private componentContext: ComponentContext = {
+    evalDesign: (design: EmbeddedDesign) => {
+      const nested = new Regenerator();
+      try {
+        const doc = { schema: 1 as const, id: 'embedded', name: design.name, units: design.units, features: design.features, marker: null, bodies: design.bodies ?? {}, originVisible: false, counters: {}, created: 0, modified: 0 };
+        const { state } = nested.evaluate({ doc });
+        return state.bodies
+          .filter((b) => !design.bodies?.[b.id]?.hidden)
+          .map((b) => {
+            const shape = copyShape(b.shape);
+            const o = design.bodies?.[b.id] ?? {};
+            return { shape, name: o.name ?? b.name, color: o.color ?? b.color, material: o.material ?? b.material };
+          });
+      } finally {
+        nested.reset();
+      }
+    },
+  };
+
   /** Evaluate the document and return the final model state. */
-  evaluate(req: RegenRequest): { state: ModelState; status: Record<string, FeatureStatus>; toolMeshes: BodyMesh[]; features: Feature[] } {
+  evaluate(req: RegenRequest, trace?: (f: Feature, before: ModelState, after: ModelState) => void): { state: ModelState; status: Record<string, FeatureStatus>; toolMeshes: BodyMesh[]; features: Feature[] } {
     this.gen++;
     const features = [...req.doc.features];
     let upTo = req.upTo ?? activeCount(req.doc);
@@ -134,7 +159,14 @@ export class Regenerator {
       }
       const wantTools = !!req.toolPreview && f.id === previewId;
       // imported files are keyed by their content hash, not the (large) data
-      const keyed = f.type === 'import' ? { ...f, data: f.hash } : f;
+      const keyed =
+        f.type === 'import'
+          ? { ...f, data: f.hash }
+          : f.type === 'component' && f.geometry.kind === 'file'
+            ? { ...f, geometry: { ...f.geometry, data: f.geometry.hash } }
+            : f.type === 'component' && f.geometry.kind === 'design'
+              ? { ...f, geometry: { kind: 'design', hash: f.geometry.hash } }
+              : f;
       const stepKey = hashString(key + '|' + stableStringify(keyed) + (wantTools ? '|tools' : ''));
       let entry = this.cache.get(stepKey);
       if (!entry) {
@@ -157,6 +189,7 @@ export class Regenerator {
         this.cache.set(stepKey, entry);
       }
       entry.gen = this.gen;
+      trace?.(f, state, entry.state);
       state = entry.state;
       key = entry.outKey;
       status[f.id] = entry.status;
@@ -194,12 +227,21 @@ export class Regenerator {
     }
     const planes: RegenResult['planes'] = {};
     for (const [id, f] of state.planes) planes[id] = f;
+    const components: ComponentResult[] = [...state.comps.values()].map((c) => ({
+      id: c.id,
+      feature: c.feature,
+      name: c.name,
+      parent: c.parent && state.comps.has(c.parent) ? c.parent : null,
+      xf: c.xf,
+      bodies: state.bodies.filter((b) => b.comp === c.id).map((b) => b.id),
+    }));
     return {
       bodies,
       sketches,
       planes,
       status,
       tools: toolMeshes.map((m) => ({ mesh: cloneMesh(m), op: previewOp(req.preview?.feature) })),
+      components,
       ms: performance.now() - t0,
     };
   }
@@ -220,7 +262,11 @@ export class Regenerator {
       [0, 0, 0],
       [0, 0, 0],
     ];
-    return { id: b.id, name: b.name, version: b.version, creator: b.creator, mesh: send, volume: ext._vol, area: ext._area, bbox: bb as BodyResult['bbox'] };
+    const r: BodyResult = { id: b.id, name: b.name, version: b.version, creator: b.creator, mesh: send, volume: ext._vol, area: ext._area, bbox: bb as BodyResult['bbox'] };
+    if (b.comp) r.comp = b.comp;
+    if (b.color) r.color = b.color;
+    if (b.material) r.material = b.material;
+    return r;
   }
 }
 

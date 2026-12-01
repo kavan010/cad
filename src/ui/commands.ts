@@ -3,7 +3,7 @@ import { closeDocument, createNewDocument, openDocument, redo, saveNow, undo } f
 import { beginCreateSketch, cancelFeature, cancelPlanePick, okFeature, startFeature } from '../state/feature';
 import { exitMeasure, startMeasure } from '../state/measure';
 import { closeSection, runInterference, startSection } from '../state/analysis';
-import { exportSketchDxf, importDxfIntoSketch, insertStep, openStepAsDesign } from '../state/exchange';
+import { exportSketchDxf, importDxfIntoSketch, openStepAsDesign } from '../state/exchange';
 import { clearSelection, deleteFeature, exportAs, rollToEnd, setMarker, setOriginVisible, setUnits } from '../state/model';
 import { deleteSketchSelection, finishSketch, selectAllSketch, setSketchTool, sketchData, toggleConstruction } from '../state/sketch';
 import { getState, setPrefs, setState, toast, type AppState, type SketchToolId } from '../state/store';
@@ -12,6 +12,12 @@ import type { GeoConstraintType } from '../sketch/types';
 import { uid } from '../core/ids';
 import type { IconName } from './icons';
 import { viewport } from './viewportRef';
+import { pickAndImport } from '../state/importer';
+import { copySelection, pasteFromClipboard } from '../state/clipboard';
+import { newAssembly, repositionComponent, componentOfBody, startTransform, endTransform } from '../state/components';
+import { selectedComponent } from './ComponentPanel';
+import { exportBomCsv } from '../state/bom';
+import { saveSelectionToMyParts } from '../state/mylib';
 
 export interface Command {
   id: string;
@@ -121,6 +127,9 @@ function duplicate() {
 function escape() {
   const s = getState();
   if (s.paletteOpen) return setState({ paletteOpen: false });
+  if (s.dialog) return setState({ dialog: null });
+  if (s.libraryOpen && !s.placing) return setState({ libraryOpen: false });
+  if (s.transforming) return endTransform();
   if (s.contextMenu) return setState({ contextMenu: null });
   if (viewport()?.handleKey(new KeyboardEvent('keydown', { key: 'Escape' }))) return;
   if (s.feature) return cancelFeature();
@@ -149,7 +158,29 @@ export const COMMANDS: Command[] = [
   { id: 'file.rename', label: 'Rename Design', group: 'File', icon: 'edit', when: hasDoc, run: () => setState({ renaming: 'doc' }) },
   { id: 'export.step', label: 'Export STEP', group: 'Export', icon: 'download', keywords: 'stp cad', when: hasDoc, run: () => void exportAs('step') },
   { id: 'export.3mf', label: 'Export 3MF', group: 'Export', icon: 'download', keywords: '3d print slicer mesh', when: hasDoc, run: () => void exportAs('3mf') },
-  { id: 'file.insertStep', label: 'Insert STEP…', group: 'File', icon: 'upload', keywords: 'import stp cad part', when: hasDoc, run: () => void insertStep() },
+  { id: 'file.insertStep', label: 'Insert STEP…', group: 'File', icon: 'upload', keywords: 'import stp cad part', when: hasDoc, run: () => pickAndImport('insert') },
+  { id: 'insert.component', label: 'Insert Component (library)…', group: 'Insert', icon: 'library', shortcut: 'Shift+I', keys: ['shift+i'], keywords: 'part library arduino raspberry pi screw bearing motor servo nema hardware catalog', when: hasDoc, run: () => setState({ libraryOpen: !getState().libraryOpen }) },
+  { id: 'insert.import', label: 'Import Files…', group: 'Insert', icon: 'importFile', keywords: 'step stp stl obj 3mf dxf iges igs brep open mesh', when: hasDoc, run: () => pickAndImport() },
+  { id: 'insert.url', label: 'Import from URL…', group: 'Insert', icon: 'globe', keywords: 'link download web github', when: hasDoc, run: () => setState({ dialog: 'url' }) },
+  { id: 'insert.assembly', label: 'New Assembly', group: 'Assemble', icon: 'assembly', keywords: 'group sub-assembly component container', when: inModel, run: () => void newAssembly() },
+  { id: 'insert.reposition', label: 'Reposition Component', group: 'Assemble', icon: 'place', keywords: 'place move component', when: (s) => inModel(s) && s.selection.some((x) => x.kind === 'body' && !!componentOfBody(x.body)), run: () => {
+      const b = getState().selection.find((x) => x.kind === 'body') as { body: string } | undefined;
+      const c = b && componentOfBody(b.body);
+      if (c) repositionComponent(c.id);
+    } },
+  { id: 'component.transform', label: 'Move / Rotate Component', group: 'Assemble', icon: 'move', shortcut: 'T', keys: ['t'], keywords: 'gizmo transform rotate translate drag reposition component part', when: (s) => inModel(s) && !s.feature && !!selectedComponent(s.selection), run: () => {
+      const s = getState();
+      if (s.transforming) return endTransform();
+      const id = selectedComponent(s.selection);
+      if (id) startTransform(id);
+    } },
+  { id: 'edit.copy', label: 'Copy', group: 'Edit', icon: 'copy', shortcut: 'Ctrl+C', keys: ['ctrl+c'], keywords: 'clipboard duplicate', when: (s) => inModel(s) && s.selection.length > 0, run: () => void copySelection() },
+  { id: 'edit.paste', label: 'Paste', group: 'Edit', icon: 'clipboard', shortcut: 'Ctrl+V', keywords: 'clipboard', when: hasDoc, run: () => void pasteFromClipboard() },
+  { id: 'edit.pasteGeometry', label: 'Paste as Geometry (no history)', group: 'Edit', icon: 'clipboard', shortcut: 'Ctrl+Shift+V', keywords: 'clipboard brep static', when: hasDoc, run: () => void pasteFromClipboard({ geometryOnly: true }) },
+  { id: 'component.save', label: 'Save to My Parts', group: 'Assemble', icon: 'star', keywords: 'reuse library favourite group geometry', when: (s) => inModel(s) && s.selection.length > 0, run: () => void saveSelectionToMyParts() },
+  { id: 'view.interfaces', label: 'Toggle Component Interfaces', group: 'View', icon: 'hole', keywords: 'mounting holes connectors clearance keep out', run: () => setState({ showInterfaces: !getState().showInterfaces }) },
+  { id: 'export.bom', label: 'Export Bill of Materials (CSV)', group: 'Export', icon: 'bom', keywords: 'bom parts list csv purchasing', when: hasDoc, run: exportBomCsv },
+  { id: 'view.bom', label: 'Bill of Materials…', group: 'Inspect', icon: 'bom', keywords: 'bom parts list', when: hasDoc, run: () => setState({ dialog: 'bom' }) },
   { id: 'sketch.importDxf', label: 'Insert DXF into Sketch…', group: 'Sketch', icon: 'upload', keywords: 'import dxf drawing 2d', when: inSketch, run: () => void importDxfIntoSketch() },
   { id: 'sketch.exportDxf', label: 'Export Sketch as DXF', group: 'Sketch', icon: 'download', keywords: 'dxf drawing 2d laser cnc', when: (s) => !!s.sketch || s.selection.some((x) => x.kind === 'sketch'), run: () => exportSketchDxf() },
   { id: 'export.stl', label: 'Export STL', group: 'Export', icon: 'download', keywords: '3d print mesh', when: hasDoc, run: () => void exportAs('stl') },

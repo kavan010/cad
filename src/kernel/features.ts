@@ -31,8 +31,16 @@ export class FeatureError extends Error {}
 
 export const ok = (message?: string): Status => (message ? { state: 'warning', message } : { state: 'ok' });
 
-export function newBody(id: string, name: string, shape: TopoDS_Shape, faceNames: string[], version: string, creator: string): BodyState {
-  return { id, name, shape, faceNames, version, creator, refs: 0 };
+/** `from`: the body this one replaces (keeps component membership and appearance). */
+export function newBody(id: string, name: string, shape: TopoDS_Shape, faceNames: string[], version: string, creator: string, from?: BodyState): BodyState {
+  const b: BodyState = { id, name, shape, faceNames, version, creator, refs: 0 };
+  if (from) {
+    if (from.comp) b.comp = from.comp;
+    if (from.xf) b.xf = from.xf;
+    if (from.color) b.color = from.color;
+    if (from.material) b.material = from.material;
+  }
+  return b;
 }
 
 export const withBodies = (st: ModelState, bodies: BodyState[], bodySeq = st.bodySeq): ModelState => ({ ...st, bodies, bodySeq });
@@ -121,7 +129,7 @@ export function resultBodies(res: BoolResult, base: BodyState, fid: string, vers
     const names = namesForSubShape(so, res.faces, res.names, `${fid}/x`);
     const id = k === 0 ? base.id : `${base.id}~${fid}.${k}`;
     const name = k === 0 ? base.name : `${base.name} (${k + 1})`;
-    return newBody(id, name, so, names, `${version}:${id}`, base.creator);
+    return newBody(id, name, so, names, `${version}:${id}`, base.creator, k === 0 ? base : undefined);
   });
 }
 
@@ -546,9 +554,9 @@ function applyEdgeOp(kind: 'fillet' | 'chamfer', f: FilletFeature | ChamferFeatu
         const nm = namesForSubShape(finalShape, fx, names, `${f.id}/b`);
         fx.dispose();
         shape.delete();
-        replaced.set(g.body.id, newBody(g.body.id, g.body.name, finalShape, nm, `${version}:${g.body.id}`, g.body.creator));
+        replaced.set(g.body.id, newBody(g.body.id, g.body.name, finalShape, nm, `${version}:${g.body.id}`, g.body.creator, g.body));
       } else {
-        replaced.set(g.body.id, newBody(g.body.id, g.body.name, shape, fillNames(names, `${f.id}/b`), `${version}:${g.body.id}`, g.body.creator));
+        replaced.set(g.body.id, newBody(g.body.id, g.body.name, shape, fillNames(names, `${f.id}/b`), `${version}:${g.body.id}`, g.body.creator, g.body));
       }
     } finally {
       s.dispose();

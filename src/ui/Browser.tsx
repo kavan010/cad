@@ -6,6 +6,7 @@ import { renameBody, renameFeature, select, setBodyHidden, setOriginVisible, set
 import { getState, selKey, setState, useApp, type SelItem } from '../state/store';
 import { FEATURE_ICONS, Icon } from './icons';
 import { bodyMenu, featureMenu, planeMenu } from './menus';
+import { ComponentTree } from './ComponentTree';
 
 function Row({
   depth,
@@ -139,13 +140,13 @@ export function Browser() {
   const toggle = (k: string) => setOpen({ ...open, [k]: !open[k] });
   const sketches = doc.features.filter((f) => f.type === 'sketch');
   const planes = doc.features.filter((f) => f.type === 'plane');
-  const others = doc.features.filter((f) => f.type !== 'sketch' && f.type !== 'plane');
+  const others = doc.features.filter((f) => f.type !== 'sketch' && f.type !== 'plane' && f.type !== 'component');
   const inactive = (f: Feature) => {
     const st = regen?.status[f.id]?.state;
     return st === 'inactive' || st === 'suppressed';
   };
   const ctx = (items: ReturnType<typeof bodyMenu>, e: React.MouseEvent) => setState({ contextMenu: { x: e.clientX, y: e.clientY, items } });
-  const bodies = regen?.bodies ?? [];
+  const bodies = (regen?.bodies ?? []).filter((b) => !b.comp);
   return (
     <>
       <div className="panel-head">
@@ -174,6 +175,7 @@ export function Browser() {
               onContext={(e) => ctx(planeMenu(p), e)}
             />
           ))}
+        <ComponentTree depth={1} />
         <Row depth={1} icon={<Icon name="bodies" size={15} />} label="Bodies" open={open.bodies} onToggle={() => toggle('bodies')} trailing={<span className="count">{bodies.length}</span>} />
         {open.bodies &&
           bodies.map((b) => (

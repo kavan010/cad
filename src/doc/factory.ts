@@ -1,7 +1,12 @@
 import { uid } from '../core/ids';
 import type { LengthUnit } from '../core/units';
 import { emptySketch } from '../sketch/types';
+import { IDENTITY_PLACEMENT } from '../core/xform';
+import type { ComponentSpec } from '../library/types';
 import type {
+  ComponentFeature,
+  ComponentGeometry,
+  ComponentOrigin,
   CadDocument,
   ChamferFeature,
   CombineFeature,
@@ -176,6 +181,58 @@ export function makeJoint(doc: CadDocument, init: Partial<JointFeature> = {}): J
   return { id: fid(), type: 'joint', name: nextFeatureName(doc, 'joint'), kind: 'rigid', moving: null, fixed: null, angle: 0, offset: 0, flip: false, ...init };
 }
 
+/** Unique, readable instance name ("Arduino UNO R3 (2)"). */
+export function uniqueComponentName(doc: CadDocument, base: string): string {
+  const names = new Set(doc.features.map((f) => f.name));
+  const clean = base.trim().slice(0, 60) || 'Component';
+  if (!names.has(clean)) return clean;
+  let n = 2;
+  while (names.has(`${clean} (${n})`)) n++;
+  return `${clean} (${n})`;
+}
+
+export function makeComponent(
+  doc: CadDocument,
+  init: { spec: ComponentSpec; origin: ComponentOrigin; geometry: ComponentGeometry } & Partial<Pick<ComponentFeature, 'placement' | 'parent' | 'name'>>,
+): ComponentFeature {
+  return {
+    id: fid(),
+    type: 'component',
+    name: init.name ?? uniqueComponentName(doc, init.spec.name),
+    origin: init.origin,
+    spec: init.spec,
+    geometry: init.geometry,
+    placement: init.placement ?? { pos: [...IDENTITY_PLACEMENT.pos], rot: [...IDENTITY_PLACEMENT.rot] },
+    parent: init.parent ?? null,
+  };
+}
+
+/** Empty assembly node that components can be placed into. */
+export function makeAssembly(doc: CadDocument, name = 'Assembly', parent: string | null = null): ComponentFeature {
+  return makeComponent(doc, {
+    name: uniqueComponentName(doc, name),
+    origin: { kind: 'group' },
+    geometry: { kind: 'group' },
+    parent,
+    spec: {
+      ref: 'group',
+      version: 1,
+      name,
+      category: 'Assembly',
+      manufacturer: '',
+      mpn: '',
+      verification: 'imported',
+      fidelity: 'exact',
+      dims: [],
+      links: {},
+      sources: [],
+      license: { id: 'none', name: 'Your design', redistributable: true },
+      parts: [],
+      interfaces: {},
+    },
+  });
+}
+
 /** Feature ids referenced by a feature (direct dependencies). */
 export function featureDependencies(f: Feature): string[] {
   const out = new Set<string>();
@@ -240,6 +297,7 @@ export function featureDependencies(f: Feature): string[] {
       }
       break;
     case 'combine':
+    case 'component':
     case 'import':
       break;
   }

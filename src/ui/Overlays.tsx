@@ -6,6 +6,12 @@ import { COMMANDS, runCommand } from './commands';
 import { Icon } from './icons';
 import { closeSection, updateSection } from '../state/analysis';
 import { formatLength } from '../core/units';
+import { searchComponents, type SearchHit } from '../library/search';
+import { boosts } from '../library/userState';
+import { beginPlacement, requestFromEntry, repositionComponent, rotateComponent, startTransform, endTransform } from '../state/components';
+import { selectedComponent } from './ComponentPanel';
+import { cachedThumb, thumbnail } from '../library/thumbs';
+import { previewMeshes } from '../state/components';
 
 // Command palette, context menu, toasts and in-viewport UI.
 
@@ -21,6 +27,22 @@ function score(q: string, text: string): number {
   return k === q.length ? 20 : 0;
 }
 
+type PaletteItem = { kind: 'cmd'; id: string } | { kind: 'part'; hit: SearchHit } | { kind: 'library' };
+
+function PaletteThumb({ hit }: { hit: SearchHit }) {
+  const key = `${hit.entry.key}|${JSON.stringify(hit.variant)}|${hit.spec.version}`;
+  const [url, setUrl] = useState(() => cachedThumb(key));
+  useEffect(() => {
+    let alive = true;
+    if (!cachedThumb(key)) thumbnail(key, () => previewMeshes(requestFromEntry(hit.entry, hit.variant))).then((u) => alive && u && setUrl(u));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return <div className="pthumb">{url ? <img src={url} alt="" /> : null}</div>;
+}
+
 export function CommandPalette() {
   const open = useApp((s) => s.paletteOpen);
   const state = useApp((s) => s);
@@ -33,23 +55,37 @@ export function CommandPalette() {
       setIdx(0);
     }
   }, [open]);
-  const results = useMemo(() => {
+  const { cmds, parts } = useMemo(() => {
     const query = q.trim().toLowerCase();
-    return COMMANDS.filter((c) => !c.when || c.when(state))
+    const cmds = COMMANDS.filter((c) => !c.when || c.when(state))
       .map((c) => ({ c, s: Math.max(score(query, c.label), score(query, c.keywords ?? '') * 0.7, score(query, c.group) * 0.3) }))
       .filter((x) => x.s > 0)
       .sort((a, b) => b.s - a.s)
-      .slice(0, 40)
+      .slice(0, query ? 12 : 40)
       .map((x) => x.c);
+    const parts = state.doc && state.mode.kind !== 'sketch' && query.length >= 2 ? searchComponents(query, {}, { limit: 6, boost: boosts() }) : [];
+    return { cmds, parts };
   }, [q, state]);
+  // parts first when they clearly match better than any command
+  const partsFirst = parts.length > 0 && (cmds.length === 0 || parts[0].score > 30);
+  const items: PaletteItem[] = [
+    ...(partsFirst ? parts.map((hit): PaletteItem => ({ kind: 'part', hit })) : []),
+    ...cmds.map((c): PaletteItem => ({ kind: 'cmd', id: c.id })),
+    ...(!partsFirst ? parts.map((hit): PaletteItem => ({ kind: 'part', hit })) : []),
+    ...(state.doc && q.trim().length >= 2 ? [{ kind: 'library' } as PaletteItem] : []),
+  ];
   useEffect(() => {
     listRef.current?.querySelector('.pitem.on')?.scrollIntoView({ block: 'nearest' });
   }, [idx]);
   if (!open) return null;
-  const run = (id: string) => {
+  const run = (it: PaletteItem | undefined) => {
+    if (!it) return;
     setState({ paletteOpen: false });
-    runCommand(id);
+    if (it.kind === 'cmd') runCommand(it.id);
+    else if (it.kind === 'part') beginPlacement(requestFromEntry(it.hit.entry, it.hit.variant));
+    else setState({ libraryOpen: true, libraryQuery: q.trim() });
   };
+  let lastKind = '';
   return (
     <div className="modal-back" onMouseDown={() => setState({ paletteOpen: false })}>
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
@@ -57,7 +93,7 @@ export function CommandPalette() {
           <Icon name="search" />
           <input
             autoFocus
-            placeholder="Type a command — extrude, fillet, line, dimension…"
+            placeholder="Type a command or a part — extrude, fillet, Arduino, m3x12, 608 bearing…"
             value={q}
             onChange={(e) => {
               setQ(e.target.value);
@@ -67,26 +103,59 @@ export function CommandPalette() {
               e.stopPropagation();
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setIdx(Math.min(results.length - 1, idx + 1));
+                setIdx(Math.min(items.length - 1, idx + 1));
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
                 setIdx(Math.max(0, idx - 1));
-              } else if (e.key === 'Enter' && results[idx]) run(results[idx].id);
+              } else if (e.key === 'Enter') run(items[idx]);
               else if (e.key === 'Escape') setState({ paletteOpen: false });
             }}
           />
           <kbd>Esc</kbd>
         </div>
         <div className="plist" ref={listRef}>
-          {results.map((c, i) => (
-            <div key={c.id} className={`pitem${i === idx ? ' on' : ''}`} onMouseEnter={() => setIdx(i)} onClick={() => run(c.id)}>
-              <Icon name={c.icon ?? 'info'} size={16} />
-              {c.label}
-              <span className="pgroup">{c.group}</span>
-              {c.shortcut && <kbd>{c.shortcut}</kbd>}
-            </div>
-          ))}
-          {!results.length && <div className="pempty">No matching commands</div>}
+          {items.map((it, i) => {
+            const head = it.kind !== lastKind && it.kind === 'part' ? <div key={`h${i}`} className="psec">Components</div> : it.kind !== lastKind && it.kind === 'cmd' && partsFirst ? <div key={`h${i}`} className="psec">Commands</div> : null;
+            lastKind = it.kind;
+            if (it.kind === 'cmd') {
+              const c = COMMANDS.find((x) => x.id === it.id)!;
+              return [
+                head,
+                <div key={c.id} className={`pitem${i === idx ? ' on' : ''}`} onMouseEnter={() => setIdx(i)} onClick={() => run(it)}>
+                  <Icon name={c.icon ?? 'info'} size={16} />
+                  {c.label}
+                  <span className="pgroup">{c.group}</span>
+                  {c.shortcut && <kbd>{c.shortcut}</kbd>}
+                </div>,
+              ];
+            }
+            if (it.kind === 'part') {
+              const h = it.hit;
+              return [
+                head,
+                <div key={'p' + h.entry.key} className={`pitem part${i === idx ? ' on' : ''}`} onMouseEnter={() => setIdx(i)} onClick={() => run(it)}>
+                  <PaletteThumb hit={h} />
+                  <div className="pmain">
+                    <div>{h.spec.name}</div>
+                    <div className="psub">
+                      {h.entry.family.manufacturer}
+                      {h.spec.mpn ? ` · ${h.spec.mpn}` : ''}
+                    </div>
+                  </div>
+                  <span className="pgroup">{h.match || h.entry.family.category.split('/').pop()}</span>
+                  <kbd>Place</kbd>
+                </div>,
+              ];
+            }
+            return (
+              <div key="lib" className={`pitem${i === idx ? ' on' : ''}`} onMouseEnter={() => setIdx(i)} onClick={() => run(it)}>
+                <Icon name="library" size={16} />
+                Search all components for “{q.trim()}”
+                <kbd>Shift+I</kbd>
+              </div>
+            );
+          })}
+          {!items.length && <div className="pempty">No matching commands or parts</div>}
         </div>
       </div>
     </div>
@@ -166,9 +235,40 @@ export function MiniToolbar() {
     if (last?.kind !== 'face') return null;
     return s.regen?.bodies.find((b) => b.id === last.body)?.mesh.faces[last.index]?.type ?? null;
   });
+  const transforming = useApp((s) => s.transforming);
+  const faceNormal = useApp((s) => {
+    const last = s.selection[s.selection.length - 1];
+    if (last?.kind !== 'face') return null;
+    return s.regen?.bodies.find((b) => b.id === last.body)?.mesh.faces[last.index]?.normal ?? null;
+  });
   if (!anchor || !sel.length || mode !== 'model') return null;
   const kinds = new Set(sel.map((x) => x.kind));
-  const actions: { label: string; icon: string; run: () => void }[] = [];
+  const actions: { label: string; icon: string; run: () => void; title?: string; on?: boolean }[] = [];
+  // a placed component: move / rotate it, whichever face was clicked
+  const comp = selectedComponent(sel);
+  if (comp) {
+    actions.push(
+      { label: 'Move / Rotate', icon: 'move', title: 'Drag arrows, squares and rings on the part (T)', on: transforming === comp, run: () => (transforming === comp ? endTransform() : startTransform(comp)) },
+      {
+        label: 'Turn 90°',
+        icon: 'redo',
+        title: faceNormal ? 'Turn 90° about the clicked face’s normal' : 'Turn 90° about Z',
+        run: () => rotateComponent(comp, faceNormal ?? 'z', 90),
+      },
+      { label: 'Reposition', icon: 'place', title: 'Pick it up and place it again', run: () => repositionComponent(comp) },
+      { label: 'Joint', icon: 'joint', title: 'Mate it to another part', run: () => startFeature('joint') },
+    );
+    return (
+      <div className="mini-toolbar" style={{ left: anchor.x, top: anchor.y }} onPointerDown={(e) => e.stopPropagation()}>
+        {actions.map((a) => (
+          <button key={a.label} className={`tool${a.on ? ' active' : ''}`} onClick={a.run} title={a.title ?? a.label}>
+            <Icon name={a.icon} size={18} />
+            <span>{a.label}</span>
+          </button>
+        ))}
+      </div>
+    );
+  }
   if (kinds.size === 1 && kinds.has('profile'))
     actions.push({ label: 'Extrude', icon: 'extrude', run: () => startFeature('extrude') }, { label: 'Revolve', icon: 'revolve', run: () => startFeature('revolve') });
   if (kinds.has('edge') || kinds.has('face')) {

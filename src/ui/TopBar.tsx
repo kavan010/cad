@@ -16,8 +16,9 @@ const SKETCH_DRAW = ['sketch.line', 'sketch.rect', 'sketch.centerRect', 'sketch.
 const SKETCH_MODIFY = ['sketch.trim', 'sketch.extend', 'sketch.offset', 'sketch.mirror', 'sketch.pattern', 'sketch.rpattern', 'sketch.fillet', 'sketch.chamfer'];
 
 const MENUS: MenuDef[] = [
-  { label: 'File', items: ['file.new', 'file.home', 'file.import', '-', 'file.save', 'file.saveAs', 'file.duplicate', 'file.rename', '-', { head: 'Export' }, 'export.step', 'export.stl', 'export.brep'] },
-  { label: 'Edit', items: ['edit.undo', 'edit.redo', '-', 'edit.delete', 'edit.selectAll', 'edit.escape', '-', 'edit.palette'] },
+  { label: 'File', items: ['file.new', 'file.home', 'file.import', '-', 'insert.import', 'insert.url', '-', 'file.save', 'file.saveAs', 'file.duplicate', 'file.rename', '-', { head: 'Export' }, 'export.step', 'export.stl', 'export.3mf', 'export.brep', 'export.bom'] },
+  { label: 'Edit', items: ['edit.undo', 'edit.redo', '-', 'edit.copy', 'edit.paste', 'edit.pasteGeometry', '-', 'edit.delete', 'edit.selectAll', 'edit.escape', '-', 'edit.palette'] },
+  { label: 'Insert', items: ['insert.component', 'insert.import', 'insert.url', '-', 'insert.assembly', 'insert.reposition', 'assemble.joint', '-', 'component.save', 'view.bom', 'view.interfaces'] },
   {
     label: 'View',
     items: ['view.fit', 'view.fitSel', 'view.home', '-', 'view.front', 'view.back', 'view.left', 'view.right', 'view.top', 'view.bottom', '-', 'view.projection', 'view.grid', 'view.edges', 'view.origin', 'view.lookAt', '-', 'view.theme'],

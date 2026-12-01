@@ -25,6 +25,13 @@ export interface BodyState {
   version: string;
   creator: string;
   refs: number;
+  /** Owning component instance (bodies of one component move together). */
+  comp?: string;
+  /** Accumulated rigid transform of the component's local frame (row-major 3x4). */
+  xf?: number[];
+  /** Default appearance from a component recipe (document overrides win). */
+  color?: string;
+  material?: string;
   _faces?: ShapeIndex;
   _edges?: EdgeTopo;
   _bbox?: [V3, V3];

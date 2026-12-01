@@ -22,6 +22,7 @@ export const MATERIALS: PhysicalMaterial[] = [
   { id: 'pla', name: 'PLA', density: 1.24, color: '#f2f2ef', metalness: 0, roughness: 0.45, clearcoat: 0.3 },
   { id: 'nylon', name: 'Nylon 6', density: 1.14, color: '#e9e4d6', metalness: 0, roughness: 0.6 },
   { id: 'acrylic', name: 'Acrylic', density: 1.18, color: '#d8e6ee', metalness: 0, roughness: 0.08, clearcoat: 1 },
+  { id: 'fr4', name: 'FR-4 (PCB laminate)', density: 1.85, color: '#2a6b3a', metalness: 0, roughness: 0.55, clearcoat: 0.2 },
   { id: 'rubber', name: 'Rubber', density: 1.2, color: '#2b2d30', metalness: 0, roughness: 0.85 },
   { id: 'oak', name: 'Oak', density: 0.75, color: '#a27a4f', metalness: 0, roughness: 0.7 },
   { id: 'concrete', name: 'Concrete', density: 2.4, color: '#a6a39d', metalness: 0, roughness: 0.9 },

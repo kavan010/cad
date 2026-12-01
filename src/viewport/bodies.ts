@@ -11,6 +11,7 @@ import {
   MeshStandardMaterial,
   Points,
   PointsMaterial,
+  type Matrix4,
   type Plane,
 } from 'three';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -141,6 +142,7 @@ export class BodyLayer {
       polygonOffsetUnits: 1,
     });
     const faces = new Mesh(geom, faceMat);
+    faces.userData.bodyId = b.id;
     const eg = new LineSegmentsGeometry();
     if (m.edgePositions.length) eg.setPositions(m.edgePositions);
     const edgeMat = this.lineMat({ color: this.theme.edge, linewidth: 1.35, worldUnits: false });
@@ -205,9 +207,43 @@ export class BodyLayer {
     return [...this.objs.values()].filter((o) => o.faces.visible).map((o) => o.geom);
   }
 
+  private tempIds = new Set<string>();
+
+  /**
+   * Visual-only rigid transform of some bodies (live component dragging).
+   * Cleared by the next sync, i.e. when the regenerated geometry arrives.
+   */
+  setTempTransform(ids: Iterable<string>, m: Matrix4 | null) {
+    for (const id of this.tempIds) {
+      const o = this.objs.get(id);
+      if (o) this.applyMatrix(o, null);
+    }
+    this.tempIds.clear();
+    if (m) {
+      for (const id of ids) {
+        const o = this.objs.get(id);
+        if (!o) continue;
+        this.applyMatrix(o, m);
+        this.tempIds.add(id);
+      }
+    }
+    // selection highlights would stay behind: hide them while dragging
+    this.overlay.visible = !m;
+  }
+
+  private applyMatrix(o: BodyObj, m: Matrix4 | null) {
+    for (const x of [o.faces, o.edges, o.pickFaces, o.pickEdges, o.pickVerts]) {
+      x.matrixAutoUpdate = false;
+      if (m) x.matrix.copy(m);
+      else x.matrix.identity();
+      x.matrixWorldNeedsUpdate = true;
+    }
+  }
+
   /** Synchronise with the regenerated bodies. Returns true if anything changed. */
   sync(bodies: BodyView[]): boolean {
     let changed = false;
+    if (this.tempIds.size) this.setTempTransform([], null);
     const keep = new Set<string>();
     for (const b of bodies) {
       keep.add(b.id);

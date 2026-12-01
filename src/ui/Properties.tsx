@@ -41,6 +41,7 @@ import { Field, Message, Segmented, TextInput, Toggle, ValueInput } from './cont
 import { FEATURE_ICONS, Icon } from './icons';
 import { BODY_COLORS } from './menus';
 import { viewport } from './viewportRef';
+import { ComponentPanel, selectedComponent } from './ComponentPanel';
 
 // ---------------------------------------------------------------------------
 
@@ -1468,6 +1469,9 @@ export function Properties() {
   } else if (mode === 'sketch') {
     body = <SketchPanel />;
     title = 'Sketch';
+  } else if (selection.length && selectedComponent(selection)) {
+    body = <ComponentPanel id={selectedComponent(selection)!} />;
+    title = 'Component';
   } else if (selection.length) body = <SelectionPanel items={selection} />;
   else body = <DocumentPanel />;
   return (

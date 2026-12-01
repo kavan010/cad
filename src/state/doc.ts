@@ -181,8 +181,11 @@ function runRegen() {
         area: b.area,
         bbox: b.bbox,
         hidden: !!o.hidden,
-        color: o.color ?? null,
-        material: o.material ?? null,
+        color: o.color ?? b.color ?? null,
+        material: o.material ?? b.material ?? null,
+        comp: b.comp ?? null,
+        kernelColor: b.color ?? null,
+        kernelMaterial: b.material ?? null,
       });
     }
     const view: RegenView = {
@@ -191,6 +194,7 @@ function runRegen() {
       planes: result.planes,
       status: result.status,
       tools: result.tools,
+      components: result.components ?? [],
       ms: result.ms,
       forDoc: docAtRequest,
     };
@@ -224,7 +228,7 @@ export function refreshBodyOverrides() {
   const bodies = s.regen.bodies.map((b) => {
     const ov = o[b.id] ?? {};
     const name = ov.name ?? b.name;
-    return { ...b, name, hidden: !!ov.hidden, color: ov.color ?? null, material: ov.material ?? null };
+    return { ...b, name, hidden: !!ov.hidden, color: ov.color ?? b.kernelColor ?? null, material: ov.material ?? b.kernelMaterial ?? null };
   });
   setState({ regen: { ...s.regen, bodies } });
 }

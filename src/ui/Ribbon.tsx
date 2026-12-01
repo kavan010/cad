@@ -110,6 +110,7 @@ export function Ribbon() {
   const inter = useApp((s) => !!s.interference);
   const auto = useApp((s) => s.prefs.autoConstrain);
   const snapGrid = useApp((s) => s.prefs.snapGrid);
+  const library = useApp((s) => s.libraryOpen);
   if (mode === 'sketch') {
     const ctool = tool?.startsWith('sketch.constraint:') ? `constraint.${tool.slice(18)}` : null;
     return (
@@ -184,11 +185,14 @@ export function Ribbon() {
         <ToolButton id="modify.combine" label="Combine" active={featureType === 'combine'} />
         <ToolButton id="modify.move" label="Move" active={featureType === 'move'} />
       </Group>
+      <Group label="Insert">
+        <ToolButton id="insert.component" label="Component" active={library} />
+        <ToolButton id="insert.import" label="Import" />
+        <ToolButton id="insert.url" label="From URL" />
+      </Group>
       <Group label="Assemble">
         <ToolButton id="assemble.joint" label="Joint" active={featureType === 'joint'} />
-      </Group>
-      <Group label="Insert">
-        <ToolButton id="file.insertStep" label="STEP" />
+        <ToolButton id="insert.assembly" label="Assembly" />
       </Group>
       <Group label="Construct">
         <ToolButton id="create.plane" label="Offset Plane" active={featureType === 'plane'} />
@@ -197,6 +201,7 @@ export function Ribbon() {
         <ToolButton id="inspect.measure" label="Measure" active={mode === 'measure'} />
         <ToolButton id="inspect.section" label="Section" active={section} />
         <ToolButton id="inspect.interference" label="Interference" active={inter} />
+        <ToolButton id="view.bom" label="BOM" />
       </Group>
       <Group label="View">
         <ToolButton id="view.fit" label="Fit" />
