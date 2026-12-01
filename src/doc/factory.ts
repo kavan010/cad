@@ -6,6 +6,14 @@ import type {
   ChamferFeature,
   CombineFeature,
   ExtrudeFeature,
+  HoleFeature,
+  LoftFeature,
+  MirrorFeature,
+  PatternFeature,
+  PressPullFeature,
+  RevolveFeature,
+  ShellFeature,
+  SweepFeature,
   Feature,
   FeatureType,
   FilletFeature,
@@ -90,6 +98,68 @@ export function makePlane(doc: CadDocument, ref: PlaneRef, offset = 10): PlaneFe
   return { id: fid(), type: 'plane', name: nextFeatureName(doc, 'plane'), ref, offset, visible: true };
 }
 
+export function makeRevolve(doc: CadDocument, init: Partial<RevolveFeature> = {}): RevolveFeature {
+  return { id: fid(), type: 'revolve', name: nextFeatureName(doc, 'revolve'), profiles: [], axis: null, angle: 2 * Math.PI, op: 'new', targets: null, ...init };
+}
+
+export function makeHole(doc: CadDocument, init: Partial<HoleFeature> = {}): HoleFeature {
+  return {
+    id: fid(),
+    type: 'hole',
+    name: nextFeatureName(doc, 'hole'),
+    sketch: null,
+    kind: 'simple',
+    diameter: 6,
+    extent: 'all',
+    depth: 10,
+    tipAngle: (118 * Math.PI) / 180,
+    cbDiameter: 11,
+    cbDepth: 6,
+    csDiameter: 12,
+    csAngle: (90 * Math.PI) / 180,
+    flip: false,
+    ...init,
+  };
+}
+
+export function makeShell(doc: CadDocument, init: Partial<ShellFeature> = {}): ShellFeature {
+  return { id: fid(), type: 'shell', name: nextFeatureName(doc, 'shell'), faces: [], body: null, thickness: 2, direction: 'inside', ...init };
+}
+
+export function makePressPull(doc: CadDocument, init: Partial<PressPullFeature> = {}): PressPullFeature {
+  return { id: fid(), type: 'pressPull', name: nextFeatureName(doc, 'pressPull'), face: null, distance: 5, ...init };
+}
+
+export function makeMirror(doc: CadDocument, init: Partial<MirrorFeature> = {}): MirrorFeature {
+  return { id: fid(), type: 'mirror', name: nextFeatureName(doc, 'mirror'), bodies: [], plane: null, join: true, ...init };
+}
+
+export function makePattern(doc: CadDocument, init: Partial<PatternFeature> = {}): PatternFeature {
+  return {
+    id: fid(),
+    type: 'pattern',
+    name: nextFeatureName(doc, 'pattern'),
+    kind: 'circ',
+    bodies: [],
+    axis: { kind: 'world', axis: 'Z' },
+    count: 6,
+    spacing: 2 * Math.PI,
+    dir2: null,
+    count2: 1,
+    spacing2: 20,
+    join: true,
+    ...init,
+  };
+}
+
+export function makeLoft(doc: CadDocument, init: Partial<LoftFeature> = {}): LoftFeature {
+  return { id: fid(), type: 'loft', name: nextFeatureName(doc, 'loft'), profiles: [], ruled: false, op: 'new', targets: null, ...init };
+}
+
+export function makeSweep(doc: CadDocument, init: Partial<SweepFeature> = {}): SweepFeature {
+  return { id: fid(), type: 'sweep', name: nextFeatureName(doc, 'sweep'), profiles: [], path: null, op: 'new', targets: null, ...init };
+}
+
 /** Feature ids referenced by a feature (direct dependencies). */
 export function featureDependencies(f: Feature): string[] {
   const out = new Set<string>();
@@ -118,6 +188,29 @@ export function featureDependencies(f: Feature): string[] {
       break;
     case 'plane':
       fromPlane(f.ref);
+      break;
+    case 'revolve':
+    case 'loft':
+    case 'sweep':
+      f.profiles.forEach((p) => out.add(p.sketch));
+      if (f.type === 'revolve' && f.axis?.kind === 'sketchLine') out.add(f.axis.sketch);
+      if (f.type === 'revolve' && f.axis?.kind === 'edge') f.axis.edge.faces.forEach(fromName);
+      if (f.type === 'sweep' && f.path) out.add(f.path);
+      break;
+    case 'hole':
+      if (f.sketch) out.add(f.sketch);
+      break;
+    case 'shell':
+      f.faces.forEach((x) => fromName(x.name));
+      break;
+    case 'pressPull':
+      if (f.face) fromName(f.face.name);
+      break;
+    case 'mirror':
+      if (f.plane) fromPlane(f.plane);
+      break;
+    case 'pattern':
+      if (f.axis.kind === 'sketchLine') out.add(f.axis.sketch);
       break;
     case 'combine':
       break;

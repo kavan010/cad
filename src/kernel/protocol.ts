@@ -116,9 +116,35 @@ export interface ExportRequest {
   binary?: boolean;
 }
 
+export interface MeasureItem {
+  kind: 'face' | 'edge' | 'vertex' | 'body';
+  body: string;
+  index: number;
+}
+
+export interface MeasureRequest {
+  doc: CadDocument;
+  items: MeasureItem[];
+}
+
+export interface MeasureProp {
+  label: string;
+  value: number;
+  kind: 'length' | 'area' | 'volume' | 'angle' | 'point';
+  point?: V3;
+}
+
+export interface MeasureResult {
+  props: MeasureProp[];
+  /** Closest points for two-item measurements. */
+  p1?: V3;
+  p2?: V3;
+}
+
 export type WorkerRequest =
   | { id: number; type: 'regen'; req: RegenRequest }
   | { id: number; type: 'export'; req: ExportRequest }
+  | { id: number; type: 'measure'; req: MeasureRequest }
   | { id: number; type: 'reset' };
 
 export type WorkerMessage =

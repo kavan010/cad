@@ -1,8 +1,9 @@
 import { hashString, stableStringify } from '../core/ids';
-import { activeCount, type Feature } from '../doc/types';
+import { activeCount, type BooleanOp, type Feature } from '../doc/types';
 import type { SketchData } from '../sketch/types';
 import { evalChamfer, evalCombine, evalExtrude, evalFillet, evalPlane, evalSketch, FeatureError, type StepOutput } from './features';
 import { cloneMesh, meshBody } from './mesh';
+import { evalHole, evalLoft, evalMirror, evalPattern, evalPressPull, evalRevolve, evalShell, evalSweep } from './advanced';
 import { emptyState, type ModelState } from './model';
 import { disposeBody, type BodyState } from './naming';
 import { areaOf, occError, volumeOf } from './occ';
@@ -25,6 +26,13 @@ interface CacheEntry {
 }
 
 const ROOT = 'root';
+
+function previewOp(f: Feature | undefined): BooleanOp {
+  if (!f) return 'new';
+  if (f.type === 'hole') return 'cut';
+  if ('op' in f && (f.op === 'new' || f.op === 'join' || f.op === 'cut' || f.op === 'intersect')) return f.op;
+  return 'new';
+}
 
 export class Regenerator {
   private cache = new Map<string, CacheEntry>();
@@ -70,6 +78,22 @@ export class Regenerator {
         return evalChamfer(f, st, stepKey);
       case 'combine':
         return evalCombine(f, st, stepKey);
+      case 'revolve':
+        return evalRevolve(f, st, stepKey, wantTools);
+      case 'hole':
+        return evalHole(f, st, stepKey, wantTools);
+      case 'shell':
+        return evalShell(f, st, stepKey);
+      case 'pressPull':
+        return evalPressPull(f, st, stepKey);
+      case 'mirror':
+        return evalMirror(f, st, stepKey);
+      case 'pattern':
+        return evalPattern(f, st, stepKey);
+      case 'loft':
+        return evalLoft(f, st, stepKey, wantTools);
+      case 'sweep':
+        return evalSweep(f, st, stepKey, wantTools);
     }
   }
 
@@ -167,7 +191,7 @@ export class Regenerator {
       sketches,
       planes,
       status,
-      tools: toolMeshes.map((m) => ({ mesh: cloneMesh(m), op: req.preview?.feature.type === 'extrude' ? req.preview.feature.op : 'new' })),
+      tools: toolMeshes.map((m) => ({ mesh: cloneMesh(m), op: previewOp(req.preview?.feature) })),
       ms: performance.now() - t0,
     };
   }

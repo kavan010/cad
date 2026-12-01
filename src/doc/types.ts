@@ -91,7 +91,111 @@ export interface PlaneFeature extends FeatureBase {
   visible: boolean;
 }
 
-export type Feature = SketchFeature | ExtrudeFeature | FilletFeature | ChamferFeature | CombineFeature | PlaneFeature;
+/** An axis for revolves and circular patterns. */
+export type AxisRef =
+  | { kind: 'world'; axis: 'X' | 'Y' | 'Z' }
+  | { kind: 'sketchLine'; sketch: string; line: string }
+  | { kind: 'edge'; edge: EdgeRef };
+
+export interface RevolveFeature extends FeatureBase {
+  type: 'revolve';
+  profiles: ProfileRef[];
+  axis: AxisRef | null;
+  /** Radians; 2*PI = full revolution. Negative reverses the direction. */
+  angle: number;
+  op: BooleanOp;
+  targets: string[] | null;
+}
+
+export interface HoleFeature extends FeatureBase {
+  type: 'hole';
+  /** Sketch whose points (and circle centres) locate the holes. */
+  sketch: string | null;
+  kind: 'simple' | 'counterbore' | 'countersink';
+  diameter: number;
+  extent: 'distance' | 'all';
+  depth: number;
+  /** Drill point angle in radians (0 = flat bottom). */
+  tipAngle: number;
+  cbDiameter: number;
+  cbDepth: number;
+  csDiameter: number;
+  csAngle: number;
+  /** Drill direction: into the material opposite to the sketch normal. */
+  flip: boolean;
+}
+
+export interface ShellFeature extends FeatureBase {
+  type: 'shell';
+  /** Faces to remove (open faces). Empty = hollow closed body (needs `body`). */
+  faces: FaceRef[];
+  body: string | null;
+  thickness: number;
+  direction: 'inside' | 'outside';
+}
+
+export interface PressPullFeature extends FeatureBase {
+  type: 'pressPull';
+  face: FaceRef | null;
+  /** Positive pulls the face outwards (adds material), negative pushes in. */
+  distance: number;
+}
+
+export interface MirrorFeature extends FeatureBase {
+  type: 'mirror';
+  bodies: string[];
+  plane: PlaneRef | null;
+  join: boolean;
+}
+
+export interface PatternFeature extends FeatureBase {
+  type: 'pattern';
+  kind: 'rect' | 'circ';
+  bodies: string[];
+  /** Circular: rotation axis. Rectangular: first direction. */
+  axis: AxisRef;
+  count: number;
+  /** Circular: total angle (rad). Rectangular: spacing (mm). */
+  spacing: number;
+  dir2: AxisRef | null;
+  count2: number;
+  spacing2: number;
+  join: boolean;
+}
+
+export interface LoftFeature extends FeatureBase {
+  type: 'loft';
+  /** Ordered sections, one profile per sketch. */
+  profiles: ProfileRef[];
+  ruled: boolean;
+  op: BooleanOp;
+  targets: string[] | null;
+}
+
+export interface SweepFeature extends FeatureBase {
+  type: 'sweep';
+  profiles: ProfileRef[];
+  /** Path: the connected non-construction curves of a sketch. */
+  path: string | null;
+  op: BooleanOp;
+  targets: string[] | null;
+}
+
+export type Feature =
+  | SketchFeature
+  | ExtrudeFeature
+  | FilletFeature
+  | ChamferFeature
+  | CombineFeature
+  | PlaneFeature
+  | RevolveFeature
+  | HoleFeature
+  | ShellFeature
+  | PressPullFeature
+  | MirrorFeature
+  | PatternFeature
+  | LoftFeature
+  | SweepFeature;
 export type FeatureType = Feature['type'];
 
 export interface BodyOverride {
@@ -122,6 +226,14 @@ export const FEATURE_LABELS: Record<FeatureType, string> = {
   chamfer: 'Chamfer',
   combine: 'Combine',
   plane: 'Offset Plane',
+  revolve: 'Revolve',
+  hole: 'Hole',
+  shell: 'Shell',
+  pressPull: 'Press Pull',
+  mirror: 'Mirror',
+  pattern: 'Pattern',
+  loft: 'Loft',
+  sweep: 'Sweep',
 };
 
 export const activeCount = (doc: CadDocument) => (doc.marker === null ? doc.features.length : Math.min(doc.marker, doc.features.length));

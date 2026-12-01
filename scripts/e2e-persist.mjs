@@ -33,7 +33,9 @@ console.log('panel (in):', unitsText.slice(0, 160));
 await G(async () => (await import('/src/state/doc.ts')).saveNow());
 await sleep(500);
 // reload: the last design is restored and regenerated
-await page.goto('http://localhost:5173/?local', { waitUntil: 'load' });
+const designUrl = page.url();
+console.log('design url', designUrl.replace(/^.*\?/, '?'));
+await page.goto(designUrl, { waitUntil: 'load' });
 await page.waitForFunction(() => window.__cadgod?.getState().regen?.bodies.length > 0, { timeout: 60000 }).catch(() => logs.push('no bodies after reload'));
 await sleep(800);
 console.log('restored:', JSON.stringify(await G(() => { const s = window.__cadgod.getState(); return { name: s.doc?.name, units: s.doc?.units, bodies: s.regen?.bodies.map((b) => Math.round(b.volume)) }; })));

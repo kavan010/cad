@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { FEATURE_LABELS, type Feature } from '../doc/types';
-import { editFeature } from '../state/feature';
+import { editFeature, featurePick, featureWants } from '../state/feature';
+import { measurePick } from '../state/measure';
 import { renameBody, renameFeature, select, setBodyHidden, setOriginVisible, setPlaneVisible, setSketchVisible } from '../state/model';
 import { getState, selKey, setState, useApp, type SelItem } from '../state/store';
 import { FEATURE_ICONS, Icon } from './icons';
@@ -120,7 +121,21 @@ export function Browser() {
   const [open, setOpen] = useState<Record<string, boolean>>({ origin: false, bodies: true, sketches: true, planes: true, features: false });
   if (!doc) return null;
   const isSel = (it: SelItem) => selection.some((x) => selKey(x) === selKey(it));
-  const pick = (it: SelItem, e: React.MouseEvent) => select(it, e.shiftKey || e.ctrlKey || e.metaKey ? 'toggle' : 'replace');
+  const pick = (it: SelItem, e: React.MouseEvent) => {
+    // while a feature is open, browser items feed its active input (Fusion behaviour)
+    if (getState().mode.kind === 'measure') {
+      if (it.kind === 'body') measurePick(it);
+      return;
+    }
+    const fs = getState().feature;
+    if (fs && it.kind !== 'feature') {
+      const w = featureWants(fs);
+      const ok = (it.kind === 'sketch' && w.has('sketch')) || (it.kind === 'body' && w.has('body')) || (it.kind === 'plane' && w.has('plane'));
+      if (ok) featurePick(it, true);
+      return;
+    }
+    select(it, e.shiftKey || e.ctrlKey || e.metaKey ? 'toggle' : 'replace');
+  };
   const toggle = (k: string) => setOpen({ ...open, [k]: !open[k] });
   const sketches = doc.features.filter((f) => f.type === 'sketch');
   const planes = doc.features.filter((f) => f.type === 'plane');

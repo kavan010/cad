@@ -121,6 +121,12 @@ export interface PassiveSketchInput {
   hovered: boolean;
   showProfiles: boolean;
   pickable: boolean;
+  /** Pick individual lines (axis inputs) instead of the whole sketch. */
+  linePick?: boolean;
+  /** Line highlighted as hover / feature input. */
+  lineStyle?: Map<string, 'hover' | 'input'>;
+  /** Draw standalone points (hole centres). */
+  showPoints?: boolean;
 }
 
 const pointVert = /* glsl */ `
@@ -292,6 +298,40 @@ export class SketchLayer {
       if (l1) grp.add(l1);
       const l2 = this.lines(cons, C.construction, 1, { dashed: true, dash: 2 });
       if (l2) grp.add(l2);
+      for (const [lid, st] of ps.lineStyle ?? []) {
+        const c = curveFromEntity(ps.data, lid);
+        if (!c) continue;
+        const hs: number[] = [];
+        this.curveSegments(c, 0.02, hs);
+        const hl = this.lines(hs, st === 'hover' ? C.hover : C.select, 2.6);
+        if (hl) {
+          hl.renderOrder = 6;
+          grp.add(hl);
+        }
+      }
+      if (ps.showPoints) {
+        const pv: number[] = [],
+          pc: number[] = [],
+          psz: number[] = [],
+          psh: number[] = [];
+        for (const e of Object.values(ps.data.entities)) {
+          if (e.type !== 'point' || e.owner || e.ref || e.hidden || e.construction) continue;
+          pv.push(e.x, e.y, 0);
+          pc.push(...lin(ps.selected || ps.hovered ? C.select : C.passive));
+          psz.push(7 * (window.devicePixelRatio || 1));
+          psh.push(0);
+        }
+        if (pv.length) {
+          const g = new BufferGeometry();
+          g.setAttribute('position', new Float32BufferAttribute(pv, 3));
+          g.setAttribute('color', new Float32BufferAttribute(pc, 3));
+          g.setAttribute('size', new Float32BufferAttribute(psz, 1));
+          g.setAttribute('shape', new Float32BufferAttribute(psh, 1));
+          const pts = new Points(g, this.pointMat);
+          pts.renderOrder = 7;
+          grp.add(pts);
+        }
+      }
       if (ps.showProfiles) {
         for (const r of ps.regions) {
           const st = ps.regionStyle.get(r.index);
@@ -313,7 +353,25 @@ export class SketchLayer {
           g.setIndex(r.triIndices);
           pgrp.add(new Mesh(g, makeUniformPickMaterial(id, -2)));
         }
-        if (segs.length || cons.length) {
+        if (ps.linePick) {
+          for (const e of Object.values(ps.data.entities)) {
+            if (e.type !== 'line' || e.ref?.kind === 'axis') continue;
+            const c = curveFromEntity(ps.data, e.id);
+            if (!c) continue;
+            const ls: number[] = [];
+            this.curveSegments(c, 0.02, ls);
+            const id = reg.add({ kind: 'sketch', sketch: ps.id, entity: e.id });
+            const [r, g, b] = encodeId(id);
+            const pg = new LineSegmentsGeometry();
+            pg.setPositions(ls);
+            pg.setColors(new Array(ls.length).fill(0).map((_, i) => [r, g, b][i % 3]));
+            const pm = makeLinePickMaterial(10);
+            this.picker.lineMaterials.add(pm);
+            pm.polygonOffsetFactor = -4;
+            pm.polygonOffsetUnits = -8;
+            pgrp.add(new LineSegments2(pg, pm));
+          }
+        } else if (segs.length || cons.length) {
           const all = [...segs, ...cons];
           const id = reg.add({ kind: 'sketch', sketch: ps.id });
           const [r, g, b] = encodeId(id);

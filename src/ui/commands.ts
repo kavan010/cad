@@ -1,6 +1,7 @@
 import { validateDocument, downloadBlob, safeFileName } from '../state/persist';
 import { closeDocument, createNewDocument, openDocument, redo, saveNow, undo } from '../state/doc';
 import { beginCreateSketch, cancelFeature, cancelPlanePick, okFeature, startFeature } from '../state/feature';
+import { exitMeasure, startMeasure } from '../state/measure';
 import { clearSelection, deleteFeature, exportAs, rollToEnd, setMarker, setOriginVisible, setUnits } from '../state/model';
 import { deleteSketchSelection, finishSketch, selectAllSketch, setSketchTool, sketchData, toggleConstruction } from '../state/sketch';
 import { getState, setPrefs, setState, toast, type AppState, type SketchToolId } from '../state/store';
@@ -117,6 +118,7 @@ function escape() {
   if (s.contextMenu) return setState({ contextMenu: null });
   if (viewport()?.handleKey(new KeyboardEvent('keydown', { key: 'Escape' }))) return;
   if (s.feature) return cancelFeature();
+  if (s.mode.kind === 'measure') return exitMeasure();
   if (s.mode.kind === 'pickPlane') return cancelPlanePick();
   if (s.selection.length) return clearSelection();
 }
@@ -171,6 +173,15 @@ export const COMMANDS: Command[] = [
   { id: 'modify.fillet', label: 'Fillet', group: 'Modify', icon: 'fillet', shortcut: 'F', keys: ['f'], keywords: 'round radius', when: inModel, run: () => startFeature('fillet') },
   { id: 'modify.chamfer', label: 'Chamfer', group: 'Modify', icon: 'chamfer', keywords: 'bevel', when: inModel, run: () => startFeature('chamfer') },
   { id: 'modify.combine', label: 'Combine (Join / Cut / Intersect)', group: 'Modify', icon: 'combine', keywords: 'boolean union subtract', when: inModel, run: () => startFeature('combine') },
+  { id: 'create.revolve', label: 'Revolve', group: 'Create', icon: 'revolve', keywords: 'lathe turn rotate axis', when: hasDoc, run: () => startFeature('revolve') },
+  { id: 'create.sweep', label: 'Sweep', group: 'Create', icon: 'sweep', keywords: 'pipe path rib', when: hasDoc, run: () => startFeature('sweep') },
+  { id: 'create.loft', label: 'Loft', group: 'Create', icon: 'loft', keywords: 'blend sections transition', when: hasDoc, run: () => startFeature('loft') },
+  { id: 'create.hole', label: 'Hole', group: 'Create', icon: 'hole', shortcut: 'H', keys: ['h'], keywords: 'drill counterbore countersink bore', when: inModel, run: () => startFeature('hole') },
+  { id: 'create.mirror', label: 'Mirror', group: 'Create', icon: 'mirrorBody', keywords: 'symmetry reflect', when: inModel, run: () => startFeature('mirror') },
+  { id: 'create.pattern', label: 'Pattern', group: 'Create', icon: 'patternCirc', keywords: 'array circular rectangular copy repeat', when: inModel, run: () => startFeature('pattern') },
+  { id: 'modify.pressPull', label: 'Press Pull', group: 'Modify', icon: 'pressPull', shortcut: 'Q', keys: ['q'], keywords: 'push pull offset face move', when: inModel, run: () => startFeature('pressPull') },
+  { id: 'inspect.measure', label: 'Measure', group: 'Inspect', icon: 'measure', shortcut: 'I', keys: ['i'], keywords: 'distance angle area volume length inspect', when: hasDoc, run: () => (getState().mode.kind === 'measure' ? exitMeasure() : startMeasure()) },
+  { id: 'modify.shell', label: 'Shell', group: 'Modify', icon: 'shell', keywords: 'hollow thickness wall', when: inModel, run: () => startFeature('shell') },
   { id: 'feature.ok', label: 'OK (finish feature)', group: 'Edit', shortcut: 'Enter', keys: ['enter'], when: (s) => !!s.feature, run: () => void okFeature() },
   // timeline
   { id: 'timeline.end', label: 'Roll Timeline to End', group: 'Timeline', icon: 'skipFwd', when: hasDoc, run: rollToEnd },

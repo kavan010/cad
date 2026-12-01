@@ -101,7 +101,7 @@ await G(async () => {
 await sleep(600);
 await key('e'); await sleep(1000);
 await G(() => [...document.querySelectorAll('.seg button')].find((b) => b.textContent === 'Symmetric')?.click()); await sleep(300);
-await G(() => [...document.querySelectorAll('.seg button')].find((b) => b.textContent === 'New body')?.click()); await sleep(300);
+await G(() => [...document.querySelectorAll('.seg button')].find((b) => b.textContent === 'New')?.click()); await sleep(300);
 await G(() => { const inp = [...document.querySelectorAll('.field')].find((f) => f.querySelector('label')?.textContent === 'Total length')?.querySelector('input'); inp.focus(); });
 await ctrl('a'); await typeIn('60'); await key('Enter'); await sleep(800);
 await key('Enter'); await sleep(1500);

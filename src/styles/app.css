@@ -1633,3 +1633,23 @@ select.vinput {
   align-items: center;
   gap: 14px;
 }
+.btn.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.seg button {
+  min-width: 0;
+}
+.picker .ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.btn.axis-btn {
+  height: 20px;
+  min-width: 22px;
+  padding: 0 4px;
+  font-size: 11px;
+}

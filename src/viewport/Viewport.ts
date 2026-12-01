@@ -1,4 +1,8 @@
 import {
+  BufferGeometry,
+  Float32BufferAttribute,
+  LineBasicMaterial,
+  LineSegments,
   PerspectiveCamera,
   WebGLRenderTarget,
   AmbientLight,
@@ -16,11 +20,13 @@ import {
 import { studioEnvironment } from './environment';
 import { frameToWorld, ORIGIN_FRAMES, worldToFrame, type Frame, type V2, type V3 } from '../core/math';
 import { evaluate, formatAngle, formatLength } from '../core/units';
-import type { ExtrudeFeature } from '../doc/types';
+import type { AxisRef, ExtrudeFeature, FaceRef } from '../doc/types';
+import type { EdgeRef } from '../sketch/types';
 import { matchProfile } from '../sketch/regions';
 import { isDimension } from '../sketch/types';
 import { consumeFitRequest, onRegen, setThumbnailProvider } from '../state/doc';
-import { editFeature, featurePick, pickPlaneFor, updateDraft } from '../state/feature';
+import { editFeature, featurePick, featureWants, pickPlaneFor, updateDraft } from '../state/feature';
+import { measurePick } from '../state/measure';
 import { clearSelection, select, setHover } from '../state/model';
 import { arrangementOf } from '../state/regions';
 import {
@@ -190,7 +196,8 @@ export class Viewport {
       this.flags.passive = true;
       this.flags.planes = true;
     }
-    if (s.selection !== p.selection || s.hover !== p.hover || s.feature !== p.feature || s.regen !== p.regen) this.flags.highlights = true;
+    if (s.selection !== p.selection || s.hover !== p.hover || s.feature !== p.feature || s.regen !== p.regen || s.measure !== p.measure) this.flags.highlights = true;
+    if (s.measure !== p.measure) this.syncMeasure();
     if (s.sketch !== p.sketch || s.doc !== p.doc || s.prefs !== p.prefs || s.regen?.sketches !== p.regen?.sketches) {
       this.flags.edit = true;
       this.flags.overlay = true;
@@ -213,7 +220,8 @@ export class Viewport {
     }
     if (s.feature !== p.feature) {
       this.syncManipulators();
-      if (s.feature && !p.feature && s.feature.draft.type === 'extrude') this.ensureOblique();
+      const t = s.feature?.draft.type;
+      if (s.feature && !p.feature && (t === 'extrude' || t === 'revolve' || t === 'loft' || t === 'sweep')) this.ensureOblique();
     }
     this.requestRender();
   }
@@ -408,8 +416,17 @@ export class Viewport {
     if (!s.doc || !s.regen) return [];
     const out: PassiveSketchInput[] = [];
     const draft = s.feature?.draft;
-    const draftSketches = new Set<string>(draft?.type === 'extrude' ? draft.profiles.map((p) => p.sketch) : []);
-    const extruding = draft?.type === 'extrude';
+    const draftSketches = new Set<string>();
+    const draftProfiles = draft && 'profiles' in draft ? draft.profiles : [];
+    draftProfiles.forEach((p) => draftSketches.add(p.sketch));
+    const axisOf = (a: AxisRef | null | undefined) => (a?.kind === 'sketchLine' ? a : null);
+    const axisLines = [axisOf(draft?.type === 'revolve' ? draft.axis : null), axisOf(draft?.type === 'pattern' ? draft.axis : null), axisOf(draft?.type === 'pattern' ? draft.dir2 : null)].filter(Boolean) as { sketch: string; line: string }[];
+    axisLines.forEach((a) => draftSketches.add(a.sketch));
+    const chosenSketch = draft?.type === 'hole' ? draft.sketch : draft?.type === 'sweep' ? draft.path : null;
+    if (chosenSketch) draftSketches.add(chosenSketch);
+    const wants = s.feature ? featureWants(s.feature) : null;
+    const featurePicks = !!wants && (wants.has('profile') || wants.has('sketch') || wants.has('line'));
+    const linePick = !!wants?.has('line');
     for (const f of s.doc.features) {
       if (f.type !== 'sketch') continue;
       if (s.sketch?.id === f.id) continue;
@@ -420,8 +437,8 @@ export class Viewport {
       if (!fr) continue;
       const arr = arrangementOf(f.data);
       const regionStyle = new Map<number, 'hover' | 'select' | 'input'>();
-      if (draft?.type === 'extrude') {
-        for (const pr of draft.profiles) {
+      if (draftProfiles.length) {
+        for (const pr of draftProfiles) {
           if (pr.sketch !== f.id) continue;
           const r = matchProfile(arr.regions, pr);
           if (r) regionStyle.set(r.index, 'input');
@@ -429,17 +446,23 @@ export class Viewport {
       }
       for (const it of s.selection) if (it.kind === 'profile' && it.sketch === f.id) regionStyle.set(it.region, 'select');
       if (s.hover?.kind === 'profile' && s.hover.sketch === f.id && !regionStyle.has(s.hover.region)) regionStyle.set(s.hover.region, 'hover');
-      const pickable = s.mode.kind === 'model' || extruding;
+      const pickable = s.mode.kind === 'model' || featurePicks;
+      const lineStyle = new Map<string, 'hover' | 'input'>();
+      for (const a of axisLines) if (a.sketch === f.id) lineStyle.set(a.line, 'input');
+      if (s.hover?.kind === 'sketch' && s.hover.sketch === f.id && s.hover.entity) lineStyle.set(s.hover.entity, 'hover');
       out.push({
         id: f.id,
         frame: fr,
         data: f.data,
         regions: arr.regions,
         regionStyle,
-        selected: s.selection.some((x) => x.kind === 'sketch' && x.sketch === f.id),
-        hovered: s.hover?.kind === 'sketch' && s.hover.sketch === f.id,
-        showProfiles: s.prefs.showProfiles && (pickable || regionStyle.size > 0),
+        selected: chosenSketch === f.id || s.selection.some((x) => x.kind === 'sketch' && x.sketch === f.id && !x.entity),
+        hovered: s.hover?.kind === 'sketch' && s.hover.sketch === f.id && !s.hover.entity,
+        showProfiles: s.prefs.showProfiles && ((pickable && (!wants || wants.has('profile'))) || regionStyle.size > 0),
         pickable,
+        linePick,
+        lineStyle,
+        showPoints: true,
       });
     }
     return out;
@@ -481,6 +504,7 @@ export class Viewport {
       else if (it.kind === 'body') out.push({ kind: 'body', body: it.body, style });
     };
     for (const it of s.selection) add(it, 'select');
+    for (const it of s.measure?.items ?? []) add(it, 'select');
     const d = s.feature?.draft;
     if (d && (d.type === 'fillet' || d.type === 'chamfer')) {
       for (const ref of d.edges) {
@@ -504,9 +528,78 @@ export class Viewport {
       if (d.target) out.push({ kind: 'body', body: d.target, style: 'select' });
       for (const t of d.tools) out.push({ kind: 'body', body: t, style: 'input' });
     }
-    if (d && d.type === 'extrude' && d.targets) for (const t of d.targets) out.push({ kind: 'body', body: t, style: 'input' });
+    if (d && 'targets' in d && d.targets) for (const t of d.targets) out.push({ kind: 'body', body: t, style: 'input' });
+    const faceHl = (ref: FaceRef | null) => {
+      const hit = ref && this.findFace(ref);
+      if (hit) out.push({ kind: 'face', body: hit.body, index: hit.index, style: 'input' });
+    };
+    if (d?.type === 'shell') d.faces.forEach(faceHl);
+    if (d?.type === 'pressPull') faceHl(d.face);
+    if (d?.type === 'mirror' || d?.type === 'pattern') for (const b of d.bodies) out.push({ kind: 'body', body: b, style: 'input' });
+    if (d?.type === 'shell' && !d.faces.length && d.body) out.push({ kind: 'body', body: d.body, style: 'input' });
+    const axes = d?.type === 'revolve' ? [d.axis] : d?.type === 'pattern' ? [d.axis, d.dir2] : [];
+    for (const a of axes) {
+      if (a?.kind !== 'edge') continue;
+      const hit = this.findEdge(a.edge);
+      if (hit) out.push({ kind: 'edge', body: hit.body, index: hit.index, style: 'input' });
+    }
     if (s.hover && !s.selection.some((x) => selKey(x) === selKey(s.hover!))) add(s.hover, 'hover');
     return out;
+  }
+
+  private measureLine: LineSegments | null = null;
+
+  private syncMeasure() {
+    const m = getState().measure;
+    if (this.measureLine) {
+      this.scene.remove(this.measureLine);
+      this.measureLine.geometry.dispose();
+      (this.measureLine.material as LineBasicMaterial).dispose();
+      this.measureLine = null;
+    }
+    const r = m?.result;
+    if (r?.p1 && r.p2) {
+      const g = new BufferGeometry();
+      g.setAttribute('position', new Float32BufferAttribute([...r.p1, ...r.p2], 3));
+      const mat = new LineBasicMaterial({ color: 0xff9b2f, depthTest: false, transparent: true });
+      this.measureLine = new LineSegments(g, mat);
+      this.measureLine.renderOrder = 20;
+      this.scene.add(this.measureLine);
+    }
+    this.requestRender();
+  }
+
+  private findFace(ref: FaceRef): { body: string; index: number } | null {
+    let best: { body: string; index: number } | null = null;
+    let bd = Infinity;
+    for (const b of getState().regen?.bodies ?? []) {
+      b.mesh.faces.forEach((f, i) => {
+        if (f.name !== ref.name) return;
+        const dd = Math.hypot(f.center[0] - ref.pt[0], f.center[1] - ref.pt[1], f.center[2] - ref.pt[2]);
+        if (dd < bd) {
+          bd = dd;
+          best = { body: b.id, index: i };
+        }
+      });
+    }
+    return best;
+  }
+
+  private findEdge(ref: EdgeRef): { body: string; index: number } | null {
+    const name = [...ref.faces].sort().join('|');
+    let best: { body: string; index: number } | null = null;
+    let bd = Infinity;
+    for (const b of getState().regen?.bodies ?? []) {
+      b.mesh.edges.forEach((e, i) => {
+        if (e.name !== name) return;
+        const dd = Math.hypot(e.mid[0] - ref.mid[0], e.mid[1] - ref.mid[1], e.mid[2] - ref.mid[2]);
+        if (dd < bd) {
+          bd = dd;
+          best = { body: b.id, index: i };
+        }
+      });
+    }
+    return best;
   }
 
   private syncEdit() {
@@ -672,24 +765,32 @@ export class Viewport {
     const visibleBody = (t: PickTarget) => !('body' in t) || !bodyHidden((t as { body: string }).body);
     if (s.mode.kind === 'sketch') return null;
     if (s.mode.kind === 'pickPlane') return (t) => t.kind === 'plane' || (t.kind === 'face' && this.isPlanarFace(t.body, t.index));
+    if (s.mode.kind === 'measure') return (t) => (t.kind === 'face' || t.kind === 'edge' || t.kind === 'vertex') && visibleBody(t);
     if (s.feature) {
-      const d = s.feature.draft;
-      const inp = s.feature.input;
-      switch (d.type) {
-        case 'extrude':
-          if (inp === 'targets') return (t) => t.kind === 'face' && visibleBody(t);
-          return (t) => t.kind === 'profile';
-        case 'fillet':
-        case 'chamfer':
-          return (t) => (t.kind === 'edge' || t.kind === 'face') && visibleBody(t);
-        case 'combine':
-          return (t) => t.kind === 'face' && visibleBody(t);
-        case 'plane':
-          return (t) => t.kind === 'plane' || (t.kind === 'face' && this.isPlanarFace(t.body, t.index));
-      }
-      return () => false;
+      const w = featureWants(s.feature);
+      return (t) => {
+        if (t.kind === 'profile') return w.has('profile');
+        if (t.kind === 'sketch') return t.entity ? w.has('line') : w.has('sketch');
+        if (t.kind === 'plane') return w.has('plane');
+        if (!visibleBody(t)) return false;
+        if (t.kind === 'edge') return w.has('edge') || (w.has('axisEdge') && this.isAxisEdge(t.body, t.index));
+        if (t.kind === 'face') return w.has('face') || w.has('body') || (w.has('planarFace') && this.isPlanarFace(t.body, t.index));
+        return false;
+      };
     }
     return (t) => t.kind !== 'vertex' && visibleBody(t);
+  }
+
+  private isAxisEdge(body: string, index: number) {
+    const t = getState().regen?.bodies.find((b) => b.id === body)?.mesh.edges[index]?.curve.type;
+    return t === 'line' || t === 'circle';
+  }
+
+  /** Feature inputs that take whole bodies turn face picks into body picks. */
+  private asBodyPick(s: AppState, item: SelItem | null): SelItem | null {
+    if (item?.kind !== 'face' || !s.feature) return item;
+    const w = featureWants(s.feature);
+    return w.has('body') && !w.has('face') ? { kind: 'body', body: item.body } : item;
   }
 
   private isPlanarFace(body: string, index: number) {
@@ -722,7 +823,7 @@ export class Viewport {
         return { kind: 'profile', sketch: t.sketch, region: t.region, point: pt };
       }
       case 'sketch':
-        return { kind: 'sketch', sketch: t.sketch };
+        return t.entity ? { kind: 'sketch', sketch: t.sketch, entity: t.entity } : { kind: 'sketch', sketch: t.sketch };
       case 'plane':
         return { kind: 'plane', plane: t.plane };
     }
@@ -766,8 +867,7 @@ export class Viewport {
     if (!allowed) return;
     const hit = this.picker.pick(this.renderer, this.cam, x, y, allowed);
     let item = hit ? this.toSel(hit.target, x, y) : null;
-    // combine / extrude-target inputs pick whole bodies
-    if (item?.kind === 'face' && s.feature && (s.feature.draft.type === 'combine' || s.feature.input === 'targets')) item = { kind: 'body', body: item.body };
+    item = this.asBodyPick(s, item);
     setHover(item);
     this.canvas.style.cursor = item ? 'pointer' : 'default';
   }
@@ -796,6 +896,9 @@ export class Viewport {
         }
       }
     }
+    if (d?.type === 'pressPull' && d.face?.n) {
+      specs.push({ id: 'pp', base: toV3(d.face.pt), dir: toV3(d.face.n), value: d.distance });
+    }
     this.manip.setArrows(specs);
     this.flags.overlay = true;
     this.requestRender();
@@ -822,6 +925,21 @@ export class Viewport {
     } else if ((d.type === 'fillet' || d.type === 'chamfer') && d.edges.length) {
       anchor = toV3(d.edges[0].mid);
       field = d.type === 'fillet' ? { key: 'radius', label: 'Radius', value: formatLength(d.radius, units, false) } : { key: 'distance', label: 'Distance', value: formatLength(d.distance, units, false) };
+    } else if (d.type === 'pressPull') {
+      const a = this.manip.specs[0];
+      if (a) {
+        anchor = a.base.clone().addScaledVector(a.dir, a.value);
+        field = { key: 'distance', label: 'Distance', value: formatLength(d.distance, units, false) };
+      }
+    } else if (d.type === 'shell' && d.faces.length) {
+      anchor = toV3(d.faces[0].pt);
+      field = { key: 'thickness', label: 'Thickness', value: formatLength(d.thickness, units, false) };
+    } else if (d.type === 'revolve' && d.profiles.length) {
+      const fr = s.regen?.sketches[d.profiles[0].sketch]?.frame;
+      if (fr) {
+        anchor = toV3(frameToWorld(fr, d.profiles[0].pt));
+        field = { key: 'angle', label: 'Angle', value: formatAngle(d.angle, false) };
+      }
     } else if (d.type === 'plane') {
       const fr = s.regen?.planes[d.id];
       if (fr) {
@@ -848,15 +966,15 @@ export class Viewport {
     const units = s.doc?.units ?? 'mm';
     const key = Object.keys(v)[0];
     if (!key) return;
-    const r = evaluate(v[key], 'length', units);
+    const r = evaluate(v[key], key === 'angle' ? 'angle' : 'length', units);
     if (!r.ok) {
       toast(r.error ?? 'Invalid value', 'warn');
       return;
     }
     updateDraft((x) => {
       const xx = x as unknown as Record<string, number>;
-      if (key === 'distance' && x.type === 'extrude') {
-        xx.distance = r.value;
+      if ((key === 'distance' && (x.type === 'extrude' || x.type === 'pressPull')) || key === 'angle') {
+        xx[key] = r.value;
       } else xx[key] = Math.abs(r.value);
     });
     if (finish) this.canvas.focus();
@@ -1085,6 +1203,12 @@ export class Viewport {
     const step = fine ? 0 : Math.pow(10, Math.floor(Math.log10(Math.max(wpp * 6, 1e-6))));
     const snapv = (v: number) => (step ? Math.round(v / step) * step : v);
     updateDraft((x) => {
+      if (x.type === 'pressPull' && id === 'pp') {
+        let v = snapv(t);
+        if (Math.abs(v) < step) v = v < 0 ? -step : step;
+        x.distance = v;
+        return;
+      }
       if (x.type !== 'extrude') return;
       const e = x as ExtrudeFeature;
       if (id === 'd1') {
@@ -1150,10 +1274,14 @@ export class Viewport {
       if (item) pickPlaneFor(item);
       return;
     }
+    if (s.mode.kind === 'measure') {
+      if (item) measurePick(item);
+      return;
+    }
     if (s.feature) {
       if (!item) return;
-      if (item.kind === 'face' && (s.feature.draft.type === 'combine' || s.feature.input === 'targets')) item = { kind: 'body', body: item.body };
-      featurePick(item, true);
+      item = this.asBodyPick(s, item);
+      if (item) featurePick(item, true);
       return;
     }
     if (!item) {
@@ -1264,7 +1392,7 @@ export class Viewport {
     const s = getState();
     const draft = s.feature?.draft;
     let n: Vector3 | null = null;
-    if (draft?.type === 'extrude' && draft.profiles[0]) {
+    if (draft && 'profiles' in draft && draft.profiles[0]) {
       const fr = s.regen?.sketches[draft.profiles[0].sketch]?.frame;
       if (fr) n = toV3(fr.n);
     }

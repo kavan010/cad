@@ -20,7 +20,7 @@ function projectsApi(): Plugin {
       attach(server, () => server.ssrLoadModule('/server/projects.ts') as never);
     },
     configurePreviewServer(server) {
-      attach(server, () => import('./server/projects') as never);
+      attach(server, () => import('./server/projects.ts') as never);
     },
   };
 }

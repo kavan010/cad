@@ -2,7 +2,7 @@ import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import type { Frame, V2, V3 } from '../core/math';
 import type { CadDocument, Feature } from '../doc/types';
-import type { BodyMesh, FeatureStatus, SketchResult, ToolPreview } from '../kernel/protocol';
+import type { BodyMesh, FeatureStatus, MeasureResult, SketchResult, ToolPreview } from '../kernel/protocol';
 import type { SolveResult } from '../sketch/solver';
 import type { SketchData } from '../sketch/types';
 
@@ -16,7 +16,7 @@ export type SelItem =
   | { kind: 'vertex'; body: string; index: number; point: V3 }
   | { kind: 'body'; body: string }
   | { kind: 'profile'; sketch: string; region: number; point: V2 }
-  | { kind: 'sketch'; sketch: string }
+  | { kind: 'sketch'; sketch: string; entity?: string }
   | { kind: 'plane'; plane: string }
   | { kind: 'feature'; id: string };
 
@@ -33,7 +33,7 @@ export function selKey(s: SelItem): string {
     case 'profile':
       return `profile:${s.sketch}:${s.region}`;
     case 'sketch':
-      return `sketch:${s.sketch}`;
+      return `sketch:${s.sketch}${s.entity ? ':' + s.entity : ''}`;
     case 'plane':
       return `plane:${s.plane}`;
     case 'feature':
@@ -106,7 +106,14 @@ export interface FeatureSession {
   input: string | null;
 }
 
-export type Mode = { kind: 'model' } | { kind: 'sketch' } | { kind: 'feature' } | { kind: 'pickPlane' };
+export type Mode = { kind: 'model' } | { kind: 'sketch' } | { kind: 'feature' } | { kind: 'pickPlane' } | { kind: 'measure' };
+
+export interface MeasureSession {
+  items: SelItem[];
+  result: MeasureResult | null;
+  error?: string;
+  busy?: boolean;
+}
 
 export interface Toast {
   id: number;
@@ -166,6 +173,7 @@ export interface AppState {
   mode: Mode;
   sketch: SketchSession | null;
   feature: FeatureSession | null;
+  measure: MeasureSession | null;
   /** Purpose of plane picking (create sketch / offset plane). */
   planePick: 'sketch' | null;
   selection: SelItem[];
@@ -226,6 +234,7 @@ export const store = createStore<AppState>()(() => ({
   mode: { kind: 'model' },
   sketch: null,
   feature: null,
+  measure: null,
   planePick: null,
   selection: [],
   hover: null,

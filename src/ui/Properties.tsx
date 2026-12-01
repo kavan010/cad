@@ -1,11 +1,33 @@
+import { useMemo } from 'react';
 import type { Draft } from 'immer';
 import { formatArea, formatAngle, formatLength, formatVolume, type LengthUnit } from '../core/units';
-import { FEATURE_LABELS, type ChamferFeature, type CombineFeature, type ExtrudeFeature, type Feature, type FilletFeature, type PlaneFeature } from '../doc/types';
-import { cancelFeature, draftStatus, editFeature, okFeature, setFeatureInput, startFeature, beginCreateSketch, updateDraft } from '../state/feature';
+import {
+  FEATURE_LABELS,
+  type AxisRef,
+  type BooleanOp,
+  type ChamferFeature,
+  type CombineFeature,
+  type ExtrudeFeature,
+  type Feature,
+  type FilletFeature,
+  type HoleFeature,
+  type LoftFeature,
+  type MirrorFeature,
+  type PatternFeature,
+  type PlaneFeature,
+  type PlaneRef,
+  type PressPullFeature,
+  type RevolveFeature,
+  type ShellFeature,
+  type SweepFeature,
+} from '../doc/types';
+import { cancelFeature, draftStatus, editFeature, okFeature, pointSketches, setFeatureInput, startFeature, beginCreateSketch, updateDraft } from '../state/feature';
 import { deleteFeature, renameBody, renameFeature, setBodyColor, setBodyHidden, setUnits, suppressFeature } from '../state/model';
 import { arrangementOf } from '../state/regions';
 import { constraintName, finishSketch, sketchCommit, sketchData, setSketchSelection, toggleDimensionDriving } from '../state/sketch';
 import { getState, setPrefs, useApp, type SelItem } from '../state/store';
+import { clearMeasure, exitMeasure } from '../state/measure';
+import type { V3 } from '../core/math';
 import { measureDimension, sketchAccess } from '../sketch/solver';
 import { isDimension, REFERENCE_IDS, type SketchData } from '../sketch/types';
 import { pointPos } from '../sketch/edit';
@@ -127,7 +149,7 @@ function ExtrudeEditor({ d, input }: { d: ExtrudeFeature; input: string | null }
           className="op"
           value={d.op}
           options={[
-            { value: 'new', label: 'New body' },
+            { value: 'new', label: 'New' },
             { value: 'join', label: 'Join', cls: 'join' },
             { value: 'cut', label: 'Cut', cls: 'cut' },
             { value: 'intersect', label: 'Intersect' },
@@ -255,6 +277,404 @@ function PlaneEditor({ d, input }: { d: PlaneFeature; input: string | null }) {
   );
 }
 
+// ---------- shared pieces for Phase 2 editors ----------
+
+function OpField({ value, onChange }: { value: BooleanOp; onChange: (v: BooleanOp) => void }) {
+  return (
+    <Field label="Operation">
+      <Segmented
+        className="op"
+        value={value}
+        options={[
+          { value: 'new', label: 'New' },
+          { value: 'join', label: 'Join', cls: 'join' },
+          { value: 'cut', label: 'Cut', cls: 'cut' },
+          { value: 'intersect', label: 'Intersect' },
+        ]}
+        onChange={onChange}
+      />
+    </Field>
+  );
+}
+
+function featureName(id: string) {
+  return getState().doc?.features.find((f) => f.id === id)?.name ?? 'missing';
+}
+
+function axisLabel(a: AxisRef | null): string {
+  if (!a) return 'Select an axis';
+  if (a.kind === 'world') return `${a.axis} axis`;
+  if (a.kind === 'sketchLine') return `Line in ${featureName(a.sketch)}`;
+  return 'Edge';
+}
+
+function planeLabel(p: PlaneRef | null): string {
+  if (!p) return 'Select a plane or planar face';
+  if (p.kind === 'origin') return `${p.plane} plane`;
+  if (p.kind === 'face') return 'Planar face';
+  return featureName(p.id);
+}
+
+function AxisField({ label, value, active, onActivate, onWorld }: { label: string; value: AxisRef | null; active: boolean; onActivate: () => void; onWorld: (a: 'X' | 'Y' | 'Z') => void }) {
+  return (
+    <Field label={label}>
+      <div className={`picker${active ? ' active' : ''}`} onClick={onActivate}>
+        <Icon name="axis" size={14} />
+        <span className="grow ellipsis">{axisLabel(value)}</span>
+        {(['X', 'Y', 'Z'] as const).map((k) => (
+          <button
+            key={k}
+            className={`btn small ghost axis-btn${value?.kind === 'world' && value.axis === k ? ' on' : ''}`}
+            title={`World ${k} axis`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onWorld(k);
+            }}
+          >
+            {k}
+          </button>
+        ))}
+      </div>
+    </Field>
+  );
+}
+
+function BodiesField({ ids, active, onActivate, onClear }: { ids: string[]; active: boolean; onActivate: () => void; onClear: () => void }) {
+  const bodies = useApp((s) => s.regen?.bodies);
+  const names = ids.map((id) => bodies?.find((b) => b.id === id)?.name ?? 'missing');
+  return (
+    <Field label="Bodies">
+      <div className={`picker${active ? ' active' : ''}`} onClick={onActivate}>
+        <Icon name="body" size={14} />
+        <span className="grow">{ids.length ? (ids.length <= 2 ? names.join(', ') : `${ids.length} bodies`) : 'Select bodies'}</span>
+        {ids.length > 0 && (
+          <button
+            className="icon-btn"
+            style={{ width: 20, height: 20 }}
+            title="Clear"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClear();
+            }}
+          >
+            <Icon name="close" size={12} />
+          </button>
+        )}
+      </div>
+    </Field>
+  );
+}
+
+// ---------- revolve / loft / sweep ----------
+
+function RevolveEditor({ d, input }: { d: RevolveFeature; input: string | null }) {
+  return (
+    <>
+      <Picker label="Profiles" count={d.profiles.length} active={input === 'profiles'} onActivate={() => setFeatureInput('profiles')} onClear={() => upd<RevolveFeature>((x) => void (x.profiles = []))} empty="Select profiles" />
+      <AxisField label="Axis" value={d.axis} active={input === 'axis'} onActivate={() => setFeatureInput('axis')} onWorld={(k) => upd<RevolveFeature>((x) => void (x.axis = { kind: 'world', axis: k }))} />
+      <Field label="Angle">
+        <div style={{ display: 'flex', gap: 4 }}>
+          <ValueInput value={d.angle} kind="angle" onCommit={(v) => upd<RevolveFeature>((x) => void (x.angle = Math.max(-2 * Math.PI, Math.min(2 * Math.PI, v))))} />
+          <button className="icon-btn" title="Flip direction" onClick={() => upd<RevolveFeature>((x) => void (x.angle = -x.angle))}>
+            <Icon name="redo" size={15} />
+          </button>
+          <button className="btn small" title="Full revolution" onClick={() => upd<RevolveFeature>((x) => void (x.angle = 2 * Math.PI))}>
+            360°
+          </button>
+        </div>
+      </Field>
+      <OpField value={d.op} onChange={(v) => upd<RevolveFeature>((x) => void (x.op = v))} />
+    </>
+  );
+}
+
+function LoftEditor({ d, input }: { d: LoftFeature; input: string | null }) {
+  return (
+    <>
+      <Field label="Sections">
+        <div className={`picker${input === 'profiles' ? ' active' : ''}`} onClick={() => setFeatureInput('profiles')} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 2 }}>
+          {d.profiles.length === 0 && <span>Select profiles in order (one per sketch)</span>}
+          {d.profiles.map((p, i) => (
+            <div key={p.sketch + i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ color: 'var(--text-3)', width: 14 }}>{i + 1}</span>
+              <span className="grow">{featureName(p.sketch)}</span>
+              <button
+                className="icon-btn"
+                style={{ width: 18, height: 18 }}
+                title="Remove"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  upd<LoftFeature>((x) => void x.profiles.splice(i, 1));
+                }}
+              >
+                <Icon name="close" size={11} />
+              </button>
+            </div>
+          ))}
+        </div>
+      </Field>
+      <Field label="">
+        <Toggle label="Straight (ruled) sections" checked={d.ruled} onChange={(v) => upd<LoftFeature>((x) => void (x.ruled = v))} />
+      </Field>
+      <OpField value={d.op} onChange={(v) => upd<LoftFeature>((x) => void (x.op = v))} />
+    </>
+  );
+}
+
+function SweepEditor({ d, input }: { d: SweepFeature; input: string | null }) {
+  const features = useApp((s) => s.doc?.features);
+  const sketches = useMemo(() => (features ?? []).filter((f) => f.type === 'sketch'), [features]);
+  return (
+    <>
+      <Picker label="Profile" count={d.profiles.length} active={input === 'profiles'} onActivate={() => setFeatureInput('profiles')} onClear={() => upd<SweepFeature>((x) => void (x.profiles = []))} empty="Select a profile" />
+      <Field label="Path">
+        <div style={{ display: 'flex', gap: 4 }}>
+          <div className={`picker${input === 'path' ? ' active' : ''}`} style={{ flex: 1 }} onClick={() => setFeatureInput('path')}>
+            <Icon name="sketch" size={14} />
+            <span className="grow">{d.path ? featureName(d.path) : 'Select a path sketch'}</span>
+          </div>
+          <select className="vinput" style={{ width: 28 }} value="" title="Choose a sketch" onChange={(e) => e.target.value && upd<SweepFeature>((x) => void (x.path = e.target.value))}>
+            <option value="" />
+            {sketches
+              .filter((f) => !d.profiles.some((p) => p.sketch === f.id))
+              .map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+          </select>
+        </div>
+      </Field>
+      <OpField value={d.op} onChange={(v) => upd<SweepFeature>((x) => void (x.op = v))} />
+    </>
+  );
+}
+
+// ---------- hole ----------
+
+function HoleEditor({ d }: { d: HoleFeature }) {
+  const features = useApp((s) => s.doc?.features);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const cands = useMemo(() => pointSketches(), [features]);
+  return (
+    <>
+      <Field label="Placement">
+        <select className="vinput" value={d.sketch ?? ''} onChange={(e) => upd<HoleFeature>((x) => void (x.sketch = e.target.value || null))}>
+          {!d.sketch && <option value="">Select a sketch with points</option>}
+          {d.sketch && !cands.some((c) => c.id === d.sketch) && <option value={d.sketch}>{featureName(d.sketch)} (no points)</option>}
+          {cands.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name} · {c.count} point{c.count === 1 ? '' : 's'}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Type">
+        <select className="vinput" value={d.kind} onChange={(e) => upd<HoleFeature>((x) => void (x.kind = e.target.value as HoleFeature['kind']))}>
+          <option value="simple">Simple</option>
+          <option value="counterbore">Counterbore</option>
+          <option value="countersink">Countersink</option>
+        </select>
+      </Field>
+      <Field label="Diameter">
+        <ValueInput value={d.diameter} kind="length" allowNegative={false} min={1e-3} onCommit={(v) => upd<HoleFeature>((x) => void (x.diameter = v))} />
+      </Field>
+      {d.kind === 'counterbore' && (
+        <>
+          <Field label="CB diameter">
+            <ValueInput value={d.cbDiameter} kind="length" allowNegative={false} min={1e-3} onCommit={(v) => upd<HoleFeature>((x) => void (x.cbDiameter = v))} />
+          </Field>
+          <Field label="CB depth">
+            <ValueInput value={d.cbDepth} kind="length" allowNegative={false} min={1e-3} onCommit={(v) => upd<HoleFeature>((x) => void (x.cbDepth = v))} />
+          </Field>
+        </>
+      )}
+      {d.kind === 'countersink' && (
+        <>
+          <Field label="CS diameter">
+            <ValueInput value={d.csDiameter} kind="length" allowNegative={false} min={1e-3} onCommit={(v) => upd<HoleFeature>((x) => void (x.csDiameter = v))} />
+          </Field>
+          <Field label="CS angle">
+            <ValueInput value={d.csAngle} kind="angle" allowNegative={false} onCommit={(v) => upd<HoleFeature>((x) => void (x.csAngle = v))} />
+          </Field>
+        </>
+      )}
+      <Field label="Extent">
+        <Segmented
+          value={d.extent}
+          options={[
+            { value: 'distance', label: 'Distance' },
+            { value: 'all', label: 'Through all' },
+          ]}
+          onChange={(v) => upd<HoleFeature>((x) => void (x.extent = v))}
+        />
+      </Field>
+      {d.extent === 'distance' && (
+        <>
+          <Field label="Depth">
+            <ValueInput value={d.depth} kind="length" allowNegative={false} min={1e-3} onCommit={(v) => upd<HoleFeature>((x) => void (x.depth = v))} />
+          </Field>
+          <Field label="Drill point">
+            <div style={{ display: 'flex', gap: 4 }}>
+              <ValueInput value={d.tipAngle} kind="angle" allowNegative={false} onCommit={(v) => upd<HoleFeature>((x) => void (x.tipAngle = v))} />
+              <button className={`btn small${d.tipAngle === 0 ? ' on' : ''}`} title="Flat bottom" onClick={() => upd<HoleFeature>((x) => void (x.tipAngle = x.tipAngle ? 0 : (118 * Math.PI) / 180))}>
+                Flat
+              </button>
+            </div>
+          </Field>
+        </>
+      )}
+      <Field label="">
+        <Toggle label="Flip direction" checked={d.flip} onChange={(v) => upd<HoleFeature>((x) => void (x.flip = v))} />
+      </Field>
+    </>
+  );
+}
+
+// ---------- shell / press pull ----------
+
+function ShellEditor({ d, input }: { d: ShellFeature; input: string | null }) {
+  const bodies = useApp((s) => s.regen?.bodies);
+  const bodyName = d.body ? bodies?.find((b) => b.id === d.body)?.name ?? 'missing' : null;
+  return (
+    <>
+      <Picker label="Open faces" count={d.faces.length} active={input === 'faces'} onActivate={() => setFeatureInput('faces')} onClear={() => upd<ShellFeature>((x) => void (x.faces = []))} empty="None (hollow body)" />
+      {!d.faces.length && (
+        <Field label="Body">
+          <div className={`picker${input === 'body' ? ' active' : ''}`} onClick={() => setFeatureInput('body')}>
+            <Icon name="body" size={14} />
+            <span className="grow">{bodyName ?? 'Select a body'}</span>
+          </div>
+        </Field>
+      )}
+      <Field label="Thickness">
+        <ValueInput value={d.thickness} kind="length" allowNegative={false} min={1e-3} onCommit={(v) => upd<ShellFeature>((x) => void (x.thickness = v))} />
+      </Field>
+      <Field label="Direction">
+        <Segmented
+          value={d.direction}
+          options={[
+            { value: 'inside', label: 'Inside' },
+            { value: 'outside', label: 'Outside' },
+          ]}
+          onChange={(v) => upd<ShellFeature>((x) => void (x.direction = v))}
+        />
+      </Field>
+    </>
+  );
+}
+
+function PressPullEditor({ d, input }: { d: PressPullFeature; input: string | null }) {
+  return (
+    <>
+      <Field label="Face">
+        <div className={`picker${input === 'face' ? ' active' : ''}`} onClick={() => setFeatureInput('face')}>
+          <Icon name="plane" size={14} />
+          <span className="grow">{d.face ? 'Planar face' : 'Select a planar face'}</span>
+        </div>
+      </Field>
+      <Field label="Distance">
+        <div style={{ display: 'flex', gap: 4 }}>
+          <ValueInput value={d.distance} kind="length" onCommit={(v) => upd<PressPullFeature>((x) => void (x.distance = v))} />
+          <button className="icon-btn" title="Flip (pull / push)" onClick={() => upd<PressPullFeature>((x) => void (x.distance = -x.distance))}>
+            <Icon name="redo" size={15} />
+          </button>
+        </div>
+      </Field>
+    </>
+  );
+}
+
+// ---------- mirror / pattern ----------
+
+function MirrorEditor({ d, input }: { d: MirrorFeature; input: string | null }) {
+  return (
+    <>
+      <BodiesField ids={d.bodies} active={input === 'bodies'} onActivate={() => setFeatureInput('bodies')} onClear={() => upd<MirrorFeature>((x) => void (x.bodies = []))} />
+      <Field label="Mirror plane">
+        <div className={`picker${input === 'plane' ? ' active' : ''}`} onClick={() => setFeatureInput('plane')}>
+          <Icon name="plane" size={14} />
+          <span className="grow ellipsis">{planeLabel(d.plane)}</span>
+          {(['XY', 'XZ', 'YZ'] as const).map((k) => (
+            <button
+              key={k}
+              className={`btn small ghost axis-btn${d.plane?.kind === 'origin' && d.plane.plane === k ? ' on' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                upd<MirrorFeature>((x) => void (x.plane = { kind: 'origin', plane: k }));
+              }}
+            >
+              {k}
+            </button>
+          ))}
+        </div>
+      </Field>
+      <Field label="">
+        <Toggle label="Join with the original" checked={d.join} onChange={(v) => upd<MirrorFeature>((x) => void (x.join = v))} />
+      </Field>
+    </>
+  );
+}
+
+function PatternEditor({ d, input }: { d: PatternFeature; input: string | null }) {
+  const circ = d.kind === 'circ';
+  return (
+    <>
+      <Field label="Type">
+        <Segmented
+          value={d.kind}
+          options={[
+            { value: 'circ', label: 'Circular' },
+            { value: 'rect', label: 'Rectangular' },
+          ]}
+          onChange={(v) =>
+            upd<PatternFeature>((x) => {
+              x.kind = v;
+              x.spacing = v === 'circ' ? 2 * Math.PI : 20;
+              if (v === 'rect' && x.axis.kind === 'world' && x.axis.axis === 'Z') x.axis = { kind: 'world', axis: 'X' };
+              if (v === 'circ') x.axis = { kind: 'world', axis: 'Z' };
+            })
+          }
+        />
+      </Field>
+      <BodiesField ids={d.bodies} active={input === 'bodies'} onActivate={() => setFeatureInput('bodies')} onClear={() => upd<PatternFeature>((x) => void (x.bodies = []))} />
+      <AxisField label={circ ? 'Axis' : 'Direction'} value={d.axis} active={input === 'axis'} onActivate={() => setFeatureInput('axis')} onWorld={(k) => upd<PatternFeature>((x) => void (x.axis = { kind: 'world', axis: k }))} />
+      <Field label="Count">
+        <ValueInput value={d.count} kind="count" allowNegative={false} min={1} onCommit={(v) => upd<PatternFeature>((x) => void (x.count = Math.max(1, Math.round(v))))} />
+      </Field>
+      <Field label={circ ? 'Total angle' : 'Spacing'}>
+        <div style={{ display: 'flex', gap: 4 }}>
+          <ValueInput value={d.spacing} kind={circ ? 'angle' : 'length'} onCommit={(v) => upd<PatternFeature>((x) => void (x.spacing = v))} />
+          <button className="icon-btn" title="Flip direction" onClick={() => upd<PatternFeature>((x) => void (x.spacing = -x.spacing))}>
+            <Icon name="redo" size={15} />
+          </button>
+        </div>
+      </Field>
+      {!circ && (
+        <>
+          <Field label="">
+            <Toggle label="Second direction" checked={!!d.dir2} onChange={(v) => upd<PatternFeature>((x) => void (x.dir2 = v ? { kind: 'world', axis: 'Y' } : null))} />
+          </Field>
+          {d.dir2 && (
+            <>
+              <AxisField label="Direction 2" value={d.dir2} active={input === 'axis2'} onActivate={() => setFeatureInput('axis2')} onWorld={(k) => upd<PatternFeature>((x) => void (x.dir2 = { kind: 'world', axis: k }))} />
+              <Field label="Count 2">
+                <ValueInput value={d.count2} kind="count" allowNegative={false} min={1} onCommit={(v) => upd<PatternFeature>((x) => void (x.count2 = Math.max(1, Math.round(v))))} />
+              </Field>
+              <Field label="Spacing 2">
+                <ValueInput value={d.spacing2} kind="length" onCommit={(v) => upd<PatternFeature>((x) => void (x.spacing2 = v))} />
+              </Field>
+            </>
+          )}
+        </>
+      )}
+      <Field label="">
+        <Toggle label="Join instances" checked={d.join} onChange={(v) => upd<PatternFeature>((x) => void (x.join = v))} />
+      </Field>
+    </>
+  );
+}
+
 function FeatureEditor() {
   const fs = useApp((s) => s.feature);
   if (!fs) return null;
@@ -273,6 +693,14 @@ function FeatureEditor() {
       {d.type === 'chamfer' && <EdgesEditor d={d} input={fs.input} chamfer />}
       {d.type === 'combine' && <CombineEditor d={d} input={fs.input} />}
       {d.type === 'plane' && <PlaneEditor d={d} input={fs.input} />}
+      {d.type === 'revolve' && <RevolveEditor d={d} input={fs.input} />}
+      {d.type === 'loft' && <LoftEditor d={d} input={fs.input} />}
+      {d.type === 'sweep' && <SweepEditor d={d} input={fs.input} />}
+      {d.type === 'hole' && <HoleEditor d={d} />}
+      {d.type === 'shell' && <ShellEditor d={d} input={fs.input} />}
+      {d.type === 'pressPull' && <PressPullEditor d={d} input={fs.input} />}
+      {d.type === 'mirror' && <MirrorEditor d={d} input={fs.input} />}
+      {d.type === 'pattern' && <PatternEditor d={d} input={fs.input} />}
       <StatusMessage />
       <OkCancel />
       <div className="section-title">Tips</div>
@@ -281,6 +709,14 @@ function FeatureEditor() {
         {(d.type === 'fillet' || d.type === 'chamfer') && 'Click edges to toggle them; clicking a face adds all of its edges. Press Enter to confirm.'}
         {d.type === 'combine' && 'Pick the target body first, then the tool bodies.'}
         {d.type === 'plane' && 'Pick an origin plane or a planar face, then set the offset.'}
+        {d.type === 'revolve' && 'Pick profiles, then the axis: a sketch line (construction lines are used automatically), a straight or circular edge, or X / Y / Z.'}
+        {d.type === 'loft' && 'Pick one profile on each sketch, in order. Sketch on offset planes to stack the sections.'}
+        {d.type === 'sweep' && 'Pick the profile, then a sketch whose curves form one connected path.'}
+        {d.type === 'hole' && 'Holes are placed at the sketch points of the chosen sketch and drilled into the face the sketch is on. Use the Point tool to place them.'}
+        {d.type === 'shell' && 'Click faces to open them. With no open faces the body is hollowed with a closed cavity.'}
+        {d.type === 'pressPull' && 'Drag the arrow or type a distance: positive adds material, negative removes it. References to the face follow it.'}
+        {d.type === 'mirror' && 'Pick bodies, then a plane: an origin plane, a construction plane or a planar face.'}
+        {d.type === 'pattern' && 'Circular patterns spread copies evenly over the total angle (360° = full circle). Pick an edge or sketch line to use as the axis.'}
       </div>
     </div>
   );
@@ -762,6 +1198,75 @@ function DocumentPanel() {
   );
 }
 
+function itemLabel(it: SelItem): string {
+  const s = getState();
+  const b = 'body' in it ? s.regen?.bodies.find((x) => x.id === it.body) : undefined;
+  if (it.kind === 'body') return b?.name ?? 'Body';
+  if (it.kind === 'face') {
+    const t = b?.mesh.faces[it.index]?.type;
+    return t === 'plane' ? 'Planar face' : t === 'cylinder' ? 'Cylindrical face' : 'Face';
+  }
+  if (it.kind === 'edge') {
+    const t = b?.mesh.edges[it.index]?.curve.type;
+    return t === 'line' ? 'Straight edge' : t === 'circle' ? 'Circular edge' : 'Edge';
+  }
+  if (it.kind === 'vertex') return 'Vertex';
+  return it.kind;
+}
+
+function MeasurePanel() {
+  const m = useApp((s) => s.measure);
+  const units = useApp((s) => s.doc?.units ?? 'mm');
+  if (!m) return null;
+  const fmt = (p: { value: number; kind: string; point?: V3 }) => {
+    if (p.kind === 'point' && p.point) return p.point.map((v) => formatLength(v, units, false)).join(', ');
+    if (p.kind === 'area') return formatArea(p.value, units);
+    if (p.kind === 'volume') return formatVolume(p.value, units);
+    if (p.kind === 'angle') return formatAngle(p.value);
+    return formatLength(p.value, units);
+  };
+  return (
+    <div className="props">
+      <div className="ptitle">
+        <Icon name="measure" size={18} /> Measure
+      </div>
+      <div className="kv">
+        {m.items.map((it, i) => (
+          <span key={i} style={{ display: 'contents' }}>
+            <span className="k">{i === 0 ? 'First' : 'Second'}</span>
+            <span className="v">{itemLabel(it)}</span>
+          </span>
+        ))}
+      </div>
+      {!m.items.length && <div style={{ color: 'var(--text-3)', fontSize: 12 }}>Pick a face, edge or vertex. Pick a second item for distance and angle. Pick bodies in the browser.</div>}
+      {m.error && <Message kind="warn">{m.error}</Message>}
+      {m.result && m.items.length > 0 && (
+        <>
+          <div className="section-title">Results</div>
+          <div className="kv">
+            {m.result.props.map((p) => (
+              <span key={p.label} style={{ display: 'contents' }}>
+                <span className="k">{p.label}</span>
+                <span className="v" style={{ userSelect: 'text' }}>
+                  {fmt(p)}
+                </span>
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+      <div className="btn-row" style={{ marginTop: 4 }}>
+        <button className="btn" onClick={clearMeasure}>
+          Clear
+        </button>
+        <button className="btn primary" onClick={exitMeasure}>
+          <Icon name="check" size={15} /> Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function Properties() {
   const mode = useApp((s) => s.mode.kind);
   const feature = useApp((s) => s.feature);
@@ -773,6 +1278,9 @@ export function Properties() {
   if (feature) {
     body = <FeatureEditor />;
     title = feature.mode === 'edit' ? 'Edit Feature' : 'New Feature';
+  } else if (mode === 'measure') {
+    body = <MeasurePanel />;
+    title = 'Measure';
   } else if (mode === 'sketch') {
     body = <SketchPanel />;
     title = 'Sketch';

@@ -161,14 +161,22 @@ export function Ribbon() {
       <Group label="Create">
         <ToolButton id="create.sketch" label="Sketch" active={mode === 'pickPlane'} />
         <ToolButton id="create.extrude" label="Extrude" active={featureType === 'extrude'} />
+        <ToolButton id="create.revolve" label="Revolve" active={featureType === 'revolve'} />
+        <SplitTool ids={['create.sweep', 'create.loft']} label={featureType === 'loft' ? 'Loft' : 'Sweep'} activeId={featureType ? `create.${featureType}` : null} />
+        <ToolButton id="create.hole" label="Hole" active={featureType === 'hole'} />
+        <SplitTool ids={['create.pattern', 'create.mirror']} label={featureType === 'mirror' ? 'Mirror' : 'Pattern'} activeId={featureType ? `create.${featureType}` : null} />
+      </Group>
+      <Group label="Modify">
+        <ToolButton id="modify.pressPull" label="Press Pull" active={featureType === 'pressPull'} />
+        <SplitTool ids={['modify.fillet', 'modify.chamfer']} label={featureType === 'chamfer' ? 'Chamfer' : 'Fillet'} activeId={featureType ? `modify.${featureType}` : null} />
+        <ToolButton id="modify.shell" label="Shell" active={featureType === 'shell'} />
+        <ToolButton id="modify.combine" label="Combine" active={featureType === 'combine'} />
       </Group>
       <Group label="Construct">
         <ToolButton id="create.plane" label="Offset Plane" active={featureType === 'plane'} />
       </Group>
-      <Group label="Modify">
-        <ToolButton id="modify.fillet" label="Fillet" active={featureType === 'fillet'} />
-        <ToolButton id="modify.chamfer" label="Chamfer" active={featureType === 'chamfer'} />
-        <ToolButton id="modify.combine" label="Combine" active={featureType === 'combine'} />
+      <Group label="Inspect">
+        <ToolButton id="inspect.measure" label="Measure" active={mode === 'measure'} />
       </Group>
       <Group label="View">
         <ToolButton id="view.fit" label="Fit" />

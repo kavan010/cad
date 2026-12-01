@@ -167,14 +167,23 @@ export function MiniToolbar() {
   if (!anchor || !sel.length || mode !== 'model') return null;
   const kinds = new Set(sel.map((x) => x.kind));
   const actions: { label: string; icon: string; run: () => void }[] = [];
-  if (kinds.size === 1 && kinds.has('profile')) actions.push({ label: 'Extrude', icon: 'extrude', run: () => startFeature('extrude') });
+  if (kinds.size === 1 && kinds.has('profile'))
+    actions.push({ label: 'Extrude', icon: 'extrude', run: () => startFeature('extrude') }, { label: 'Revolve', icon: 'revolve', run: () => startFeature('revolve') });
   if (kinds.has('edge') || kinds.has('face')) {
-    if (sel.length === 1 && faceType === 'plane') actions.push({ label: 'Sketch', icon: 'sketch', run: () => beginCreateSketch() });
+    if (sel.length === 1 && faceType === 'plane')
+      actions.push({ label: 'Sketch', icon: 'sketch', run: () => beginCreateSketch() }, { label: 'Press Pull', icon: 'pressPull', run: () => startFeature('pressPull') });
     actions.push({ label: 'Fillet', icon: 'fillet', run: () => startFeature('fillet') }, { label: 'Chamfer', icon: 'chamfer', run: () => startFeature('chamfer') });
+    if (kinds.size === 1 && kinds.has('face')) actions.push({ label: 'Shell', icon: 'shell', run: () => startFeature('shell') });
   }
-  if (kinds.size === 1 && kinds.has('body')) actions.push({ label: 'Combine', icon: 'combine', run: () => startFeature('combine') });
+  if (kinds.size === 1 && kinds.has('body'))
+    actions.push(
+      { label: 'Combine', icon: 'combine', run: () => startFeature('combine') },
+      { label: 'Mirror', icon: 'mirrorBody', run: () => startFeature('mirror') },
+      { label: 'Pattern', icon: 'patternCirc', run: () => startFeature('pattern') },
+    );
   if (kinds.size === 1 && kinds.has('plane')) actions.push({ label: 'Sketch', icon: 'sketch', run: () => beginCreateSketch() }, { label: 'Offset', icon: 'offsetPlane', run: () => startFeature('plane') });
-  if (kinds.size === 1 && kinds.has('sketch')) actions.push({ label: 'Extrude', icon: 'extrude', run: () => startFeature('extrude') });
+  if (kinds.size === 1 && kinds.has('sketch'))
+    actions.push({ label: 'Extrude', icon: 'extrude', run: () => startFeature('extrude') }, { label: 'Revolve', icon: 'revolve', run: () => startFeature('revolve') }, { label: 'Hole', icon: 'hole', run: () => startFeature('hole') });
   if (!actions.length) return null;
   return (
     <div className="mini-toolbar" style={{ left: anchor.x, top: anchor.y }} onPointerDown={(e) => e.stopPropagation()}>

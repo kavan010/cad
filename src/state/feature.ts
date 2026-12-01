@@ -1,17 +1,31 @@
 import { castDraft, produce, type Draft } from 'immer';
-import { makeChamfer, makeCombine, makeExtrude, makeFillet, makePlane } from '../doc/factory';
-import { activeCount, FEATURE_LABELS, type ExtrudeFeature, type Feature, type PlaneRef, type ProfileRef } from '../doc/types';
+import {
+  makeChamfer,
+  makeCombine,
+  makeExtrude,
+  makeFillet,
+  makeHole,
+  makeLoft,
+  makeMirror,
+  makePattern,
+  makePlane,
+  makePressPull,
+  makeRevolve,
+  makeShell,
+  makeSweep,
+} from '../doc/factory';
+import { activeCount, FEATURE_LABELS, type AxisRef, type BooleanOp, type ExtrudeFeature, type FaceRef, type Feature, type PlaneRef, type ProfileRef } from '../doc/types';
 import type { EdgeRef } from '../sketch/types';
 import { commit, scheduleRegen } from './doc';
 import { arrangementOf, profileRefOf } from './regions';
 import { createSketch, enterSketch, finishSketch } from './sketch';
-import { getState, setState, toast, type SelItem } from './store';
+import { getState, setState, toast, type FeatureSession, type SelItem } from './store';
 
 // ---------------------------------------------------------------------------
 // Feature creation / editing sessions with live preview.
 // ---------------------------------------------------------------------------
 
-export type CreatableFeature = 'extrude' | 'fillet' | 'chamfer' | 'combine' | 'plane';
+export type CreatableFeature = Exclude<Feature['type'], 'sketch'>;
 
 export const DEFAULT_INPUT: Record<Feature['type'], string | null> = {
   sketch: null,
@@ -20,7 +34,91 @@ export const DEFAULT_INPUT: Record<Feature['type'], string | null> = {
   chamfer: 'edges',
   combine: 'target',
   plane: 'ref',
+  revolve: 'profiles',
+  hole: 'sketch',
+  shell: 'faces',
+  pressPull: 'face',
+  mirror: 'bodies',
+  pattern: 'bodies',
+  loft: 'profiles',
+  sweep: 'profiles',
 };
+
+export type PickWant = 'profile' | 'sketch' | 'line' | 'edge' | 'axisEdge' | 'face' | 'planarFace' | 'plane' | 'body';
+
+/** What the active feature input accepts from the viewport. */
+export function featureWants(fs: FeatureSession): Set<PickWant> {
+  const d = fs.draft;
+  const inp = fs.input;
+  const w = (...k: PickWant[]) => new Set<PickWant>(k);
+  switch (d.type) {
+    case 'sketch':
+      return w();
+    case 'extrude':
+    case 'loft':
+      return inp === 'targets' ? w('body') : w('profile');
+    case 'revolve':
+      return inp === 'axis' ? w('line', 'axisEdge') : inp === 'targets' ? w('body') : w('profile');
+    case 'sweep':
+      return inp === 'path' ? w('sketch') : inp === 'targets' ? w('body') : w('profile');
+    case 'fillet':
+    case 'chamfer':
+      return w('edge', 'face');
+    case 'combine':
+      return w('body');
+    case 'plane':
+      return w('plane', 'planarFace');
+    case 'hole':
+      return w('sketch');
+    case 'shell':
+      return inp === 'body' ? w('body') : w('face');
+    case 'pressPull':
+      return w('planarFace');
+    case 'mirror':
+      return inp === 'plane' ? w('plane', 'planarFace') : w('body');
+    case 'pattern':
+      return inp === 'axis' || inp === 'axis2' ? w('line', 'axisEdge') : w('body');
+  }
+}
+
+/** Sketches whose standalone points can place holes (newest first). */
+export function pointSketches(): { id: string; name: string; count: number }[] {
+  const doc = getState().doc;
+  if (!doc) return [];
+  const out: { id: string; name: string; count: number }[] = [];
+  for (const f of doc.features) {
+    if (f.type !== 'sketch') continue;
+    const count = Object.values(f.data.entities).filter((e) => e.type === 'point' && !e.owner && !e.ref && !e.hidden && !e.construction).length;
+    if (count) out.push({ id: f.id, name: f.name, count });
+  }
+  return out.reverse();
+}
+
+export function faceRefOf(item: Extract<SelItem, { kind: 'face' }>): FaceRef | null {
+  const b = getState().regen?.bodies.find((x) => x.id === item.body);
+  const fi = b?.mesh.faces[item.index];
+  if (!fi) return null;
+  return { name: fi.name, pt: item.point, ...(fi.normal ? { n: fi.normal } : {}) };
+}
+
+export function axisRefFromSel(item: SelItem): AxisRef | null {
+  if (item.kind === 'sketch' && item.entity) return { kind: 'sketchLine', sketch: item.sketch, line: item.entity };
+  if (item.kind === 'edge') {
+    const r = edgeRefOf(item);
+    return r ? { kind: 'edge', edge: r } : null;
+  }
+  return null;
+}
+
+/** First construction line of a sketch (the usual revolve axis). */
+function constructionLineOf(sketchId: string): string | null {
+  const f = getState().doc?.features.find((x) => x.id === sketchId);
+  if (!f || f.type !== 'sketch') return null;
+  const e = Object.values(f.data.entities).find((x) => x.type === 'line' && x.construction && !x.ref);
+  return e?.id ?? null;
+}
+
+const bodiesOfSelection = (sel: SelItem[]) => [...new Set(sel.flatMap((x) => (x.kind === 'body' || x.kind === 'face' || x.kind === 'edge' ? [x.body] : [])))];
 
 export function edgeRefOf(item: Extract<SelItem, { kind: 'edge' }>): EdgeRef | null {
   const b = getState().regen?.bodies.find((x) => x.id === item.body);
@@ -70,7 +168,12 @@ function singleProfileOf(sketchId: string): ProfileRef[] {
   return regions.length === 1 ? [profileRefOf(sketchId, regions[0])] : [];
 }
 
+function leaveMeasure() {
+  if (getState().measure || getState().mode.kind === 'measure') setState({ measure: null, mode: { kind: 'model' }, hint: '' });
+}
+
 export function startFeature(type: CreatableFeature) {
+  leaveMeasure();
   const s0 = getState();
   if (!s0.doc) return;
   let lastSketch: string | null = null;
@@ -83,19 +186,77 @@ export function startFeature(type: CreatableFeature) {
   const doc = s.doc!;
   const sel = s.selection;
   let draft: Feature;
+  const pickedProfiles = () => {
+    let profiles = sel.filter((x) => x.kind === 'profile').map((x) => profileRefFromSel(x as never)).filter(Boolean) as ProfileRef[];
+    if (!profiles.length) {
+      const selSketch = (sel.find((x) => x.kind === 'sketch') as Extract<SelItem, { kind: 'sketch' }> | undefined)?.sketch;
+      const sk = selSketch ?? lastSketch ?? (sel.length ? null : s.lastSketch);
+      if (sk && doc.features.some((f) => f.id === sk)) profiles = singleProfileOf(sk);
+    }
+    return profiles;
+  };
+  // Join by default: the kernel merges with every body the tool touches and
+  // falls back to a new body when it touches nothing (Fusion behaviour).
+  const defaultOp: BooleanOp = s.regen?.bodies.length ? 'join' : 'new';
+  let input: string | null = null;
   switch (type) {
     case 'extrude': {
-      let profiles = sel.filter((x) => x.kind === 'profile').map((x) => profileRefFromSel(x as never)).filter(Boolean) as ProfileRef[];
-      if (!profiles.length) {
-        const selSketch = (sel.find((x) => x.kind === 'sketch') as Extract<SelItem, { kind: 'sketch' }> | undefined)?.sketch;
-        const sk = selSketch ?? lastSketch ?? (sel.length ? null : s.lastSketch);
-        if (sk && doc.features.some((f) => f.id === sk)) profiles = singleProfileOf(sk);
-      }
-      // sketches drawn on a face extrude away from it: join by default
-      // Join by default: the kernel merges with every body the tool touches and
-      // falls back to a new body when it touches nothing (Fusion behaviour).
-      const op: ExtrudeFeature['op'] = s.regen?.bodies.length ? 'join' : 'new';
-      draft = makeExtrude(doc, { profiles, op });
+      draft = makeExtrude(doc, { profiles: pickedProfiles(), op: defaultOp });
+      break;
+    }
+    case 'revolve': {
+      const profiles = pickedProfiles();
+      const axisSel = sel.map(axisRefFromSel).find(Boolean) ?? null;
+      const cl = profiles.length ? constructionLineOf(profiles[0].sketch) : null;
+      const axis: AxisRef | null = axisSel ?? (cl && profiles.length ? { kind: 'sketchLine', sketch: profiles[0].sketch, line: cl } : null);
+      draft = makeRevolve(doc, { profiles, axis, op: defaultOp });
+      input = !profiles.length ? 'profiles' : !axis ? 'axis' : 'profiles';
+      break;
+    }
+    case 'loft': {
+      draft = makeLoft(doc, { profiles: sel.filter((x) => x.kind === 'profile').map((x) => profileRefFromSel(x as never)).filter(Boolean) as ProfileRef[], op: defaultOp });
+      break;
+    }
+    case 'sweep': {
+      const profiles = pickedProfiles();
+      draft = makeSweep(doc, { profiles, op: defaultOp });
+      input = profiles.length ? 'path' : 'profiles';
+      break;
+    }
+    case 'hole': {
+      const selSketch = (sel.find((x) => x.kind === 'sketch') as Extract<SelItem, { kind: 'sketch' }> | undefined)?.sketch;
+      const candidates = pointSketches();
+      const pick = [selSketch, lastSketch, s.lastSketch].find((id) => id && candidates.some((c) => c.id === id)) ?? candidates[0]?.id ?? null;
+      draft = makeHole(doc, { sketch: pick });
+      break;
+    }
+    case 'shell': {
+      const faces = sel.filter((x) => x.kind === 'face').map((x) => faceRefOf(x as never)).filter(Boolean) as FaceRef[];
+      const bodies = bodiesOfSelection(sel);
+      const all = s.regen?.bodies ?? [];
+      draft = makeShell(doc, { faces, body: bodies[0] ?? (all.length === 1 ? all[0].id : null) });
+      break;
+    }
+    case 'pressPull': {
+      const f = sel.find((x) => x.kind === 'face') as Extract<SelItem, { kind: 'face' }> | undefined;
+      draft = makePressPull(doc, { face: f ? faceRefOf(f) : null });
+      break;
+    }
+    case 'mirror': {
+      let bodies = bodiesOfSelection(sel.filter((x) => x.kind !== 'face' || !planeRefFromSel(x)));
+      if (sel.some((x) => x.kind === 'body')) bodies = bodiesOfSelection(sel.filter((x) => x.kind === 'body'));
+      const all = s.regen?.bodies ?? [];
+      if (!bodies.length && all.length === 1) bodies = [all[0].id];
+      const plane = sel.filter((x) => x.kind === 'plane').map(planeRefFromSel).find(Boolean) ?? null;
+      draft = makeMirror(doc, { bodies, plane });
+      input = bodies.length ? 'plane' : 'bodies';
+      break;
+    }
+    case 'pattern': {
+      let bodies = bodiesOfSelection(sel);
+      const all = s.regen?.bodies ?? [];
+      if (!bodies.length && all.length === 1) bodies = [all[0].id];
+      draft = makePattern(doc, { bodies });
       break;
     }
     case 'fillet':
@@ -122,7 +283,7 @@ export function startFeature(type: CreatableFeature) {
       break;
     }
   }
-  let input = DEFAULT_INPUT[draft.type];
+  input = input ?? DEFAULT_INPUT[draft.type];
   if (draft.type === 'combine' && draft.target) input = 'tools';
   setState({
     mode: { kind: 'feature' },
@@ -135,6 +296,7 @@ export function startFeature(type: CreatableFeature) {
 }
 
 export function editFeature(id: string) {
+  leaveMeasure();
   const s = getState();
   if (!s.doc) return;
   const index = s.doc.features.findIndex((f) => f.id === id);
@@ -175,19 +337,87 @@ export function featurePick(item: SelItem, additive = true) {
   const fs = s.feature;
   if (!fs) return;
   const d = fs.draft;
-  if (d.type === 'extrude' && item.kind === 'profile') {
+  if ((d.type === 'extrude' || d.type === 'revolve' || d.type === 'sweep' || d.type === 'loft') && item.kind === 'profile') {
     const ref = profileRefFromSel(item);
     if (!ref) return;
     updateDraft((x) => {
-      const e = x as Draft<ExtrudeFeature>;
+      const e = x as Draft<{ profiles: ProfileRef[] }>;
       const i = e.profiles.findIndex((p) => sameProfile(p as ProfileRef, ref));
       if (i >= 0) e.profiles.splice(i, 1);
-      else if (additive) e.profiles.push(castDraft(ref));
+      else if (d.type === 'loft') {
+        // one section per sketch, in pick order
+        const j = e.profiles.findIndex((p) => p.sketch === ref.sketch);
+        if (j >= 0) e.profiles[j] = castDraft(ref);
+        else e.profiles.push(castDraft(ref));
+      } else if (additive) e.profiles.push(castDraft(ref));
       else e.profiles = [castDraft(ref)];
+    });
+    const after = getState().feature?.draft;
+    if (after?.type === 'revolve' && !after.axis && after.profiles.length) {
+      const cl = constructionLineOf(after.profiles[0].sketch);
+      if (cl) updateDraft((x) => void ((x as Draft<{ axis: AxisRef | null }>).axis = { kind: 'sketchLine', sketch: after.profiles[0].sketch, line: cl }));
+      else setFeatureInput('axis');
+    }
+    if (after?.type === 'sweep' && !after.path && after.profiles.length) setFeatureInput('path');
+    return;
+  }
+  if ((d.type === 'revolve' && fs.input === 'axis') || (d.type === 'pattern' && (fs.input === 'axis' || fs.input === 'axis2'))) {
+    const ax = axisRefFromSel(item);
+    if (!ax) return;
+    updateDraft((x) => {
+      if (x.type === 'revolve') x.axis = castDraft(ax);
+      else if (x.type === 'pattern') {
+        if (fs.input === 'axis2') x.dir2 = castDraft(ax);
+        else x.axis = castDraft(ax);
+      }
+    });
+    if (d.type === 'revolve') setFeatureInput('profiles');
+    return;
+  }
+  if ((d.type === 'sweep' && fs.input === 'path') || d.type === 'hole') {
+    if (item.kind !== 'sketch') return;
+    updateDraft((x) => {
+      if (x.type === 'sweep') x.path = item.sketch;
+      else if (x.type === 'hole') x.sketch = item.sketch;
     });
     return;
   }
-  if (d.type === 'extrude' && fs.input === 'targets' && item.kind === 'body') {
+  if (d.type === 'shell' && item.kind === 'face' && fs.input !== 'body') {
+    const ref = faceRefOf(item);
+    if (!ref) return;
+    updateDraft((x) => {
+      if (x.type !== 'shell') return;
+      const i = x.faces.findIndex((f) => f.name === ref.name && Math.hypot(f.pt[0] - ref.pt[0], f.pt[1] - ref.pt[1], f.pt[2] - ref.pt[2]) < 1e-6);
+      const j = x.faces.findIndex((f) => f.name === ref.name);
+      if (i >= 0 || j >= 0) x.faces.splice(i >= 0 ? i : j, 1);
+      else x.faces.push(castDraft(ref));
+      x.body = item.body;
+    });
+    return;
+  }
+  if (d.type === 'shell' && item.kind === 'body') {
+    updateDraft((x) => void (x.type === 'shell' && ((x.body = item.body), (x.faces = []))));
+    setFeatureInput('faces');
+    return;
+  }
+  if (d.type === 'pressPull' && item.kind === 'face') {
+    const ref = faceRefOf(item);
+    if (ref) updateDraft((x) => void (x.type === 'pressPull' && (x.face = castDraft(ref))));
+    return;
+  }
+  if ((d.type === 'mirror' || d.type === 'pattern') && item.kind === 'body') {
+    updateDraft((x) => {
+      if (x.type !== 'mirror' && x.type !== 'pattern') return;
+      x.bodies = x.bodies.includes(item.body) ? x.bodies.filter((b) => b !== item.body) : [...x.bodies, item.body];
+    });
+    return;
+  }
+  if (d.type === 'mirror' && fs.input === 'plane') {
+    const ref = planeRefFromSel(item);
+    if (ref) updateDraft((x) => void (x.type === 'mirror' && (x.plane = castDraft(ref))));
+    return;
+  }
+  if ((d.type === 'extrude' || d.type === 'revolve' || d.type === 'sweep' || d.type === 'loft') && fs.input === 'targets' && item.kind === 'body') {
     updateDraft((x) => {
       const e = x as Draft<ExtrudeFeature>;
       const cur = e.targets ?? [];
@@ -230,6 +460,46 @@ export function featurePick(item: SelItem, additive = true) {
   }
 }
 
+/** What the user still has to pick, or null when the feature is complete. */
+export function missingInput(d: Feature): string | null {
+  switch (d.type) {
+    case 'extrude':
+      return d.profiles.length ? null : 'Select a profile to extrude';
+    case 'revolve':
+      return !d.profiles.length ? 'Select a profile to revolve' : !d.axis ? 'Select an axis: a sketch line, a straight edge or X / Y / Z' : null;
+    case 'loft':
+      return d.profiles.length < 2 ? 'Select at least two profiles on different sketches' : null;
+    case 'sweep':
+      return !d.profiles.length ? 'Select a profile to sweep' : !d.path ? 'Select a path sketch' : null;
+    case 'fillet':
+    case 'chamfer':
+      return d.edges.length ? null : 'Select edges';
+    case 'combine':
+      return !d.target || !d.tools.length ? 'Select a target and tool bodies' : null;
+    case 'hole':
+      return d.sketch ? null : 'Select a sketch with points';
+    case 'shell':
+      return d.faces.length || d.body ? null : 'Select faces to remove';
+    case 'pressPull':
+      return d.face ? null : 'Select a planar face';
+    case 'mirror':
+      return !d.bodies.length ? 'Select bodies to mirror' : !d.plane ? 'Select a mirror plane' : null;
+    case 'pattern':
+      return d.bodies.length ? null : 'Select bodies to pattern';
+    default:
+      return null;
+  }
+}
+
+/** Sketches used up by a new feature (hidden on commit, like Fusion). */
+function consumedSketches(d: Feature): Set<string> {
+  const out = new Set<string>();
+  if (d.type === 'extrude' || d.type === 'revolve' || d.type === 'loft' || d.type === 'sweep') d.profiles.forEach((p) => out.add(p.sketch));
+  if (d.type === 'sweep' && d.path) out.add(d.path);
+  if (d.type === 'hole' && d.sketch) out.add(d.sketch);
+  return out;
+}
+
 export function draftStatus() {
   const s = getState();
   if (!s.feature) return null;
@@ -241,12 +511,9 @@ export function okFeature(): boolean {
   const fs = s.feature;
   if (!fs || !s.doc) return false;
   const d = fs.draft;
-  const missing =
-    (d.type === 'extrude' && !d.profiles.length) ||
-    ((d.type === 'fillet' || d.type === 'chamfer') && !d.edges.length) ||
-    (d.type === 'combine' && (!d.target || !d.tools.length));
+  const missing = missingInput(d);
   if (missing) {
-    toast(d.type === 'extrude' ? 'Select a profile to extrude' : d.type === 'combine' ? 'Select a target and tool bodies' : 'Select edges', 'warn');
+    toast(missing, 'warn');
     return false;
   }
   const st = draftStatus();
@@ -256,7 +523,7 @@ export function okFeature(): boolean {
   }
   const label = FEATURE_LABELS[d.type];
   if (fs.mode === 'create') {
-    const consumed = d.type === 'extrude' ? new Set(d.profiles.map((p) => p.sketch)) : new Set<string>();
+    const consumed = consumedSketches(d);
     commit(`Create ${label}`, (doc) => {
       doc.features.splice(fs.index, 0, castDraft(d));
       if (doc.marker !== null) doc.marker = fs.index + 1;
@@ -283,6 +550,7 @@ export function cancelFeature() {
 // ---------- create sketch flow ----------
 
 export function beginCreateSketch() {
+  leaveMeasure();
   const s = getState();
   if (!s.doc) return;
   if (s.feature) cancelFeature();

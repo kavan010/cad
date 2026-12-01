@@ -1,6 +1,6 @@
 import type { TopoDS_Edge, TopoDS_Face, TopoDS_Shape } from 'replicad-opencascadejs';
 import { dist3, offsetFrame, type Frame, type V3 } from '../core/math';
-import type { ChamferFeature, CombineFeature, ExtrudeFeature, FilletFeature, PlaneFeature, SketchFeature } from '../doc/types';
+import type { BooleanOp, ChamferFeature, CombineFeature, ExtrudeFeature, FilletFeature, PlaneFeature, ProfileRef, SketchFeature } from '../doc/types';
 import type { BodyMesh, FeatureStatus as Status } from './protocol';
 import { meshShape } from './mesh';
 import { matchProfile, unionRegions } from '../sketch/regions';
@@ -16,7 +16,7 @@ import {
   type BodyState,
   type NamedInput,
 } from './naming';
-import { buildProfileFace, evaluateSketch, resolvePlane, sketchArrangement, type ModelState } from './model';
+import { buildProfileFace, evaluateSketch, resolvePlane, sketchArrangement, type BuiltFace, type ModelState, type SketchEval } from './model';
 import { asEdge, asFace, bboxOf, bboxOverlap, explore, oc, Scope, shapeDistance, shapeType, solidsOf, volumeOf } from './occ';
 
 export interface StepOutput {
@@ -28,13 +28,13 @@ export interface StepOutput {
 
 export class FeatureError extends Error {}
 
-const ok = (message?: string): Status => (message ? { state: 'warning', message } : { state: 'ok' });
+export const ok = (message?: string): Status => (message ? { state: 'warning', message } : { state: 'ok' });
 
-function newBody(id: string, name: string, shape: TopoDS_Shape, faceNames: string[], version: string, creator: string): BodyState {
+export function newBody(id: string, name: string, shape: TopoDS_Shape, faceNames: string[], version: string, creator: string): BodyState {
   return { id, name, shape, faceNames, version, creator, refs: 0 };
 }
 
-const withBodies = (st: ModelState, bodies: BodyState[], bodySeq = st.bodySeq): ModelState => ({ ...st, bodies, bodySeq });
+export const withBodies = (st: ModelState, bodies: BodyState[], bodySeq = st.bodySeq): ModelState => ({ ...st, bodies, bodySeq });
 
 // ---------- sketch ----------
 
@@ -68,15 +68,15 @@ export function evalPlane(f: PlaneFeature, st: ModelState): StepOutput {
 
 // ---------- booleans ----------
 
-type BoolKind = 'fuse' | 'cut' | 'common';
+export type BoolKind = 'fuse' | 'cut' | 'common';
 
-interface BoolResult {
+export interface BoolResult {
   shape: TopoDS_Shape;
   faces: ReturnType<typeof explore>;
   names: (string | null)[];
 }
 
-function runBoolean(kind: BoolKind, args: NamedInput[], tools: NamedInput[]): BoolResult {
+export function runBoolean(kind: BoolKind, args: NamedInput[], tools: NamedInput[]): BoolResult {
   const O = oc();
   const s = new Scope();
   try {
@@ -100,10 +100,10 @@ function runBoolean(kind: BoolKind, args: NamedInput[], tools: NamedInput[]): Bo
   }
 }
 
-const namedOf = (b: BodyState): NamedInput => ({ shape: b.shape, faceNames: b.faceNames, faces: bodyFaces(b) });
+export const namedOf = (b: BodyState): NamedInput => ({ shape: b.shape, faceNames: b.faceNames, faces: bodyFaces(b) });
 
 /** Split a boolean result into bodies (largest solid keeps the id). */
-function resultBodies(res: BoolResult, base: BodyState, fid: string, version: string): BodyState[] {
+export function resultBodies(res: BoolResult, base: BodyState, fid: string, version: string): BodyState[] {
   const all = solidsOf(res.shape);
   const solids: TopoDS_Shape[] = [];
   for (const so of all) {
@@ -124,9 +124,97 @@ function resultBodies(res: BoolResult, base: BodyState, fid: string, version: st
   });
 }
 
+// ---------- profiles -> tool solids ----------
+
+/**
+ * Build OCCT faces for the referenced sketch regions (regions of one sketch
+ * that touch are merged). Calls `each` per face and disposes it afterwards.
+ * Returns the number of profiles that could not be found.
+ */
+export function forEachProfileFace(
+  profiles: ProfileRef[],
+  st: ModelState,
+  offset: number,
+  each: (built: BuiltFace, se: SketchEval, faceNo: number) => void,
+): number {
+  const bySketch = new Map<string, ProfileRef[]>();
+  for (const p of profiles) {
+    if (!bySketch.has(p.sketch)) bySketch.set(p.sketch, []);
+    bySketch.get(p.sketch)!.push(p);
+  }
+  let lost = 0;
+  let faceNo = 0;
+  for (const [sid, refs] of bySketch) {
+    const se = st.sketches.get(sid);
+    if (!se) {
+      lost += refs.length;
+      continue;
+    }
+    const arr = sketchArrangement(se);
+    const idx = new Set<number>();
+    for (const r of refs) {
+      const m = matchProfile(arr.regions, r);
+      if (m) idx.add(m.index);
+      else lost++;
+    }
+    if (!idx.size) continue;
+    for (const mf of unionRegions(arr, [...idx])) {
+      const built = buildProfileFace(arr, mf, se.frame, offset, new Map());
+      try {
+        each(built, se, faceNo);
+      } finally {
+        built.face.delete();
+        built.edges.forEach((e) => e.edge.delete());
+      }
+      faceNo++;
+    }
+  }
+  return lost;
+}
+
+interface SweepHistory {
+  Generated(s: TopoDS_Shape): unknown;
+  IsDeleted(s: TopoDS_Shape): boolean;
+  Modified(s: TopoDS_Shape): unknown;
+  FirstShape(): TopoDS_Shape;
+  LastShape(): TopoDS_Shape;
+}
+
+/** Name the faces of a swept profile (prism / revolve / pipe) and orient the solid. */
+export function sweptTool(op: SweepHistory, solid: TopoDS_Shape, built: BuiltFace, fid: string, faceNo: number): ToolSolid {
+  const faces = explore(solid, 'TopAbs_FACE');
+  const names: (string | null)[] = faces.items.map(() => null);
+  const suffix = faceNo ? `.${faceNo}` : '';
+  for (const { edge, key } of built.edges) {
+    for (const g of historyList(op as never, 'Generated', edge)) {
+      const gi = faces.indexOf(g);
+      if (gi >= 0 && names[gi] === null) names[gi] = `${fid}/s:${key}`;
+      g.delete();
+    }
+  }
+  for (const [shape, nm] of [
+    [op.FirstShape(), `${fid}/start${suffix}`],
+    [op.LastShape(), `${fid}/end${suffix}`],
+  ] as const) {
+    if (shapeType(shape) === 'TopAbs_FACE') {
+      const i = faces.indexOf(shape);
+      if (i >= 0 && names[i] === null) names[i] = nm;
+    }
+    shape.delete();
+  }
+  faces.dispose();
+  // a reversed-orientation profile face yields an inside-out solid
+  if (volumeOf(solid) < 0) {
+    const rev = solid.Reversed();
+    solid.delete();
+    return { shape: rev, names: fillNames(names, `${fid}/n`) };
+  }
+  return { shape: solid, names: fillNames(names, `${fid}/n`) };
+}
+
 // ---------- extrude ----------
 
-interface ToolSolid {
+export interface ToolSolid {
   shape: TopoDS_Shape;
   names: string[];
 }
@@ -134,11 +222,6 @@ interface ToolSolid {
 function extrudeTools(f: ExtrudeFeature, st: ModelState, fid: string, warnings: string[]): ToolSolid[] {
   const O = oc();
   if (!f.profiles.length) throw new FeatureError('Select at least one profile to extrude');
-  const bySketch = new Map<string, typeof f.profiles>();
-  for (const p of f.profiles) {
-    if (!bySketch.has(p.sketch)) bySketch.set(p.sketch, []);
-    bySketch.get(p.sketch)!.push(p);
-  }
   // extent
   let big = 1000;
   for (const b of st.bodies) {
@@ -167,90 +250,51 @@ function extrudeTools(f: ExtrudeFeature, st: ModelState, fid: string, warnings: 
   if (!Number.isFinite(L) || Math.abs(L) < 1e-6) throw new FeatureError('Extrude distance must not be zero');
 
   const tools: ToolSolid[] = [];
-  let lost = 0;
-  let faceNo = 0;
-  for (const [sid, refs] of bySketch) {
-    const se = st.sketches.get(sid);
-    if (!se) {
-      lost += refs.length;
-      continue;
+  const lost = forEachProfileFace(f.profiles, st, start, (built, se, faceNo) => {
+    const s = new Scope();
+    try {
+      const v = s.add(new O.gp_Vec(se.frame.n[0] * L, se.frame.n[1] * L, se.frame.n[2] * L));
+      const prism = s.add(new O.BRepPrimAPI_MakePrism(built.face, v, false, true));
+      if (!prism.IsDone()) throw new FeatureError('Extrusion failed');
+      tools.push(sweptTool(prism as never, prism.Shape(), built, fid, faceNo));
+    } finally {
+      s.dispose();
     }
-    const arr = sketchArrangement(se);
-    const idx = new Set<number>();
-    for (const r of refs) {
-      const m = matchProfile(arr.regions, r);
-      if (m) idx.add(m.index);
-      else lost++;
-    }
-    if (!idx.size) continue;
-    const merged = unionRegions(arr, [...idx]);
-    for (const mf of merged) {
-      const keyCount = new Map<string, number>();
-      const built = buildProfileFace(arr, mf, se.frame, start, keyCount);
-      const s = new Scope();
-      try {
-        const v = s.add(new O.gp_Vec(se.frame.n[0] * L, se.frame.n[1] * L, se.frame.n[2] * L));
-        const prism = s.add(new O.BRepPrimAPI_MakePrism(built.face, v, false, true));
-        if (!prism.IsDone()) throw new FeatureError('Extrusion failed');
-        const solid = prism.Shape();
-        const faces = explore(solid, 'TopAbs_FACE');
-        const names: (string | null)[] = faces.items.map(() => null);
-        const suffix = faceNo ? `.${faceNo}` : '';
-        for (const { edge, key } of built.edges) {
-          for (const g of historyList(prism as never, 'Generated', edge)) {
-            const gi = faces.indexOf(g);
-            if (gi >= 0 && names[gi] === null) names[gi] = `${fid}/s:${key}`;
-            g.delete();
-          }
-        }
-        const first = prism.FirstShape(),
-          last = prism.LastShape();
-        const fi = faces.indexOf(first),
-          li = faces.indexOf(last);
-        if (fi >= 0) names[fi] = `${fid}/start${suffix}`;
-        if (li >= 0) names[li] = `${fid}/end${suffix}`;
-        first.delete();
-        last.delete();
-        faces.dispose();
-        // MakePrism of a reversed-orientation face would yield an inside-out solid
-        if (volumeOf(solid) < 0) {
-          const rev = solid.Reversed();
-          solid.delete();
-          tools.push({ shape: rev, names: fillNames(names, `${fid}/n`) });
-        } else tools.push({ shape: solid, names: fillNames(names, `${fid}/n`) });
-      } finally {
-        s.dispose();
-        built.face.delete();
-        built.edges.forEach((e) => e.edge.delete());
-      }
-      faceNo++;
-    }
-  }
+  });
   if (!tools.length) throw new FeatureError(lost ? 'The selected profile no longer exists in the sketch' : 'Nothing to extrude');
   if (lost) warnings.push(`${lost} profile(s) could not be found`);
   return tools;
 }
 
-function touching(a: TopoDS_Shape, b: BodyState): boolean {
+export function touching(a: TopoDS_Shape, b: BodyState): boolean {
   if (!bboxOverlap(bboxOf(a), bodyBBox(b), 1e-6)) return false;
   return shapeDistance(a, b.shape) < 1e-6;
 }
 
 export function evalExtrude(f: ExtrudeFeature, st: ModelState, version: string, wantTools: boolean): StepOutput {
-  const fid = f.id;
   const warnings: string[] = [];
-  const tools = extrudeTools(f, st, fid, warnings);
+  const tools = extrudeTools(f, st, f.id, warnings);
   const toolMeshes = wantTools ? tools.map((t) => meshShape(t.shape)) : undefined;
+  const state = applyTools(f.op, f.targets, tools, st, f.id, version, warnings);
+  return { state, status: ok(warnings.join('; ') || undefined), toolMeshes };
+}
+
+/**
+ * Combine feature tool solids with the model: new bodies, or join / cut /
+ * intersect with the explicit targets (null = every body the tool touches).
+ * Takes ownership of the tool shapes.
+ */
+export function applyTools(op: BooleanOp, targetIds: string[] | null, tools: ToolSolid[], st: ModelState, fid: string, version: string, warnings: string[]): ModelState {
   let bodies = [...st.bodies];
   let bodySeq = st.bodySeq;
-  const done = (state: ModelState): StepOutput => ({ state, status: ok(warnings.join('; ') || undefined), toolMeshes });
+  if (!tools.length) throw new FeatureError('Nothing to build');
 
-  if (f.op === 'new') {
+  if (op === 'new') {
     tools.forEach((t, k) => {
       const id = k === 0 ? fid : `${fid}.${k}`;
       bodies.push(newBody(id, `Body${++bodySeq}`, t.shape, t.names, `${version}:${id}`, fid));
     });
-    return done(withBodies(st, bodies, bodySeq));
+    return withBodies(st, bodies, bodySeq);
   }
 
   // single tool solid for the boolean
@@ -269,17 +313,17 @@ export function evalExtrude(f: ExtrudeFeature, st: ModelState, version: string, 
   const tool: NamedInput = { shape: toolShape, faceNames: toolNames };
   let toolOwned = false;
   try {
-    const explicit = f.targets;
+    const explicit = targetIds;
     const candidates = explicit ? bodies.filter((b) => explicit.includes(b.id)) : bodies;
     if (explicit && candidates.length < explicit.length) warnings.push('Some target bodies no longer exist');
 
-    if (f.op === 'join') {
+    if (op === 'join') {
       const targets = candidates.filter((b) => (explicit ? true : touching(toolShape, b)));
       if (!targets.length) {
         if (explicit) warnings.push('The selected bodies are not touched: created a new body');
         bodies.push(newBody(fid, `Body${++bodySeq}`, toolShape, toolNames, `${version}:${fid}`, fid));
         toolOwned = true;
-        return done(withBodies(st, bodies, bodySeq));
+        return withBodies(st, bodies, bodySeq);
       }
       const res = runBoolean('fuse', targets.map(namedOf), [tool]);
       const out = resultBodies(res, targets[0], fid, version);
@@ -288,7 +332,7 @@ export function evalExtrude(f: ExtrudeFeature, st: ModelState, version: string, 
       const idx = bodies.findIndex((b) => tset.has(b.id));
       bodies = bodies.filter((b) => !tset.has(b.id));
       bodies.splice(Math.max(0, Math.min(idx, bodies.length)), 0, ...out);
-      return done(withBodies(st, bodies, bodySeq));
+      return withBodies(st, bodies, bodySeq);
     }
 
     // cut / intersect
@@ -299,14 +343,14 @@ export function evalExtrude(f: ExtrudeFeature, st: ModelState, version: string, 
       const isCand = candidates.includes(b);
       const overlaps = bboxOverlap(toolBox, bodyBBox(b), 1e-6);
       if (!isCand || !overlaps) {
-        if (f.op === 'intersect' && isCand && explicit) {
+        if (op === 'intersect' && isCand && explicit) {
           affected++; // an explicit target outside the tool vanishes
           continue;
         }
         next.push(b);
         continue;
       }
-      const res = runBoolean(f.op === 'cut' ? 'cut' : 'common', [namedOf(b)], [tool]);
+      const res = runBoolean(op === 'cut' ? 'cut' : 'common', [namedOf(b)], [tool]);
       const before = volumeOf(b.shape);
       const after = volumeOf(res.shape);
       if (Math.abs(before - after) < 1e-9 * Math.max(1, before)) {
@@ -319,8 +363,8 @@ export function evalExtrude(f: ExtrudeFeature, st: ModelState, version: string, 
       next.push(...resultBodies(res, b, fid, version));
       res.faces.dispose();
     }
-    if (!affected) warnings.push(f.op === 'cut' ? 'The cut does not intersect any body' : 'The intersection does not touch any body');
-    return done(withBodies(st, next, bodySeq));
+    if (!affected) warnings.push(op === 'cut' ? 'The cut does not intersect any body' : 'The intersection does not touch any body');
+    return withBodies(st, next, bodySeq);
   } finally {
     if (!toolOwned) toolShape.delete();
   }

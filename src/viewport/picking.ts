@@ -19,7 +19,7 @@ export type PickTarget =
   | { kind: 'edge'; body: string; index: number }
   | { kind: 'vertex'; body: string; index: number }
   | { kind: 'profile'; sketch: string; region: number }
-  | { kind: 'sketch'; sketch: string }
+  | { kind: 'sketch'; sketch: string; entity?: string }
   | { kind: 'plane'; plane: string };
 
 export type PickKind = PickTarget['kind'];
