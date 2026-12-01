@@ -3,6 +3,7 @@ import { closeDocument, createNewDocument, openDocument, redo, saveNow, undo } f
 import { beginCreateSketch, cancelFeature, cancelPlanePick, okFeature, startFeature } from '../state/feature';
 import { exitMeasure, startMeasure } from '../state/measure';
 import { closeSection, runInterference, startSection } from '../state/analysis';
+import { exportSketchDxf, importDxfIntoSketch, insertStep, openStepAsDesign } from '../state/exchange';
 import { clearSelection, deleteFeature, exportAs, rollToEnd, setMarker, setOriginVisible, setUnits } from '../state/model';
 import { deleteSketchSelection, finishSketch, selectAllSketch, setSketchTool, sketchData, toggleConstruction } from '../state/sketch';
 import { getState, setPrefs, setState, toast, type AppState, type SketchToolId } from '../state/store';
@@ -81,10 +82,14 @@ export function applyConstraint(type: GeoConstraintType) {
 async function importDesign() {
   const inp = document.createElement('input');
   inp.type = 'file';
-  inp.accept = '.cadgod,.json,application/json';
+  inp.accept = '.cadgod,.json,.step,.stp,application/json';
   inp.onchange = async () => {
     const f = inp.files?.[0];
     if (!f) return;
+    if (/\.(step|stp)$/i.test(f.name)) {
+      await openStepAsDesign(f);
+      return;
+    }
     try {
       const doc = validateDocument(JSON.parse(await f.text()));
       openDocument({ ...doc, id: getState().doc?.id === doc.id ? uid(12) : doc.id });
@@ -143,6 +148,10 @@ export const COMMANDS: Command[] = [
   { id: 'file.duplicate', label: 'Duplicate Design', group: 'File', icon: 'copy', when: hasDoc, run: duplicate },
   { id: 'file.rename', label: 'Rename Design', group: 'File', icon: 'edit', when: hasDoc, run: () => setState({ renaming: 'doc' }) },
   { id: 'export.step', label: 'Export STEP', group: 'Export', icon: 'download', keywords: 'stp cad', when: hasDoc, run: () => void exportAs('step') },
+  { id: 'export.3mf', label: 'Export 3MF', group: 'Export', icon: 'download', keywords: '3d print slicer mesh', when: hasDoc, run: () => void exportAs('3mf') },
+  { id: 'file.insertStep', label: 'Insert STEP…', group: 'File', icon: 'upload', keywords: 'import stp cad part', when: hasDoc, run: () => void insertStep() },
+  { id: 'sketch.importDxf', label: 'Insert DXF into Sketch…', group: 'Sketch', icon: 'upload', keywords: 'import dxf drawing 2d', when: inSketch, run: () => void importDxfIntoSketch() },
+  { id: 'sketch.exportDxf', label: 'Export Sketch as DXF', group: 'Sketch', icon: 'download', keywords: 'dxf drawing 2d laser cnc', when: (s) => !!s.sketch || s.selection.some((x) => x.kind === 'sketch'), run: () => exportSketchDxf() },
   { id: 'export.stl', label: 'Export STL', group: 'Export', icon: 'download', keywords: '3d print mesh', when: hasDoc, run: () => void exportAs('stl') },
   { id: 'export.brep', label: 'Export BREP (OpenCascade)', group: 'Export', icon: 'download', when: hasDoc, run: () => void exportAs('brep') },
   // edit

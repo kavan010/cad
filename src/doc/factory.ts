@@ -7,6 +7,7 @@ import type {
   CombineFeature,
   ExtrudeFeature,
   HoleFeature,
+  ImportFeature,
   LoftFeature,
   MirrorFeature,
   PatternFeature,
@@ -160,6 +161,11 @@ export function makeSweep(doc: CadDocument, init: Partial<SweepFeature> = {}): S
   return { id: fid(), type: 'sweep', name: nextFeatureName(doc, 'sweep'), profiles: [], path: null, op: 'new', targets: null, ...init };
 }
 
+export function makeImport(doc: CadDocument, fileName: string, data: string, hash: string): ImportFeature {
+  const base = fileName.replace(/\.[^.]+$/, '') || 'Import';
+  return { id: fid(), type: 'import', name: base.slice(0, 40), fileName, format: 'step', data, hash };
+}
+
 /** Feature ids referenced by a feature (direct dependencies). */
 export function featureDependencies(f: Feature): string[] {
   const out = new Set<string>();
@@ -213,6 +219,7 @@ export function featureDependencies(f: Feature): string[] {
       if (f.axis.kind === 'sketchLine') out.add(f.axis.sketch);
       break;
     case 'combine':
+    case 'import':
       break;
   }
   out.delete(f.id);

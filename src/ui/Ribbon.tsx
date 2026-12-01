@@ -129,6 +129,7 @@ export function Ribbon() {
         <Group label="Reference">
           <ToolButton id="sketch.project" label="Project" active={tool === 'sketch.project'} />
           <ToolButton id="sketch.construction" label="Construction" />
+          <ToolButton id="sketch.importDxf" label="Insert DXF" />
         </Group>
         <Group label="Constraints">
           <div className="cgrid">
@@ -174,6 +175,9 @@ export function Ribbon() {
         <ToolButton id="modify.shell" label="Shell" active={featureType === 'shell'} />
         <ToolButton id="modify.combine" label="Combine" active={featureType === 'combine'} />
       </Group>
+      <Group label="Insert">
+        <ToolButton id="file.insertStep" label="STEP" />
+      </Group>
       <Group label="Construct">
         <ToolButton id="create.plane" label="Offset Plane" active={featureType === 'plane'} />
       </Group>
@@ -190,6 +194,7 @@ export function Ribbon() {
       <Group label="Export">
         <ToolButton id="export.step" label="STEP" />
         <ToolButton id="export.stl" label="STL" />
+        <ToolButton id="export.3mf" label="3MF" />
       </Group>
     </div>
   );

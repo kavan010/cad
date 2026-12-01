@@ -1,3 +1,4 @@
+import { exportSketchDxf } from '../state/exchange';
 import { beginCreateSketch, editFeature, startFeature } from '../state/feature';
 import { deleteFeature, isolateBody, select, setBodyColor, setBodyHidden, setMarker, setPlaneVisible, setSketchVisible, showAllBodies, suppressFeature } from '../state/model';
 import { createSketch, finishSketch, setSketchTool, sketchData, toggleConstruction, toggleDimensionDriving, deleteSketchSelection } from '../state/sketch';
@@ -50,6 +51,7 @@ export function featureMenu(id: string): ContextMenuItem[] {
     { label: 'Rename…', icon: 'edit', run: () => setState({ renaming: `feature:${id}` }) },
   ];
   if (f.type === 'sketch') items.push({ label: f.visible ? 'Hide sketch' : 'Show sketch', icon: f.visible ? 'eyeOff' : 'eye', run: () => setSketchVisible(id, !f.visible) });
+  if (f.type === 'sketch') items.push({ label: 'Export as DXF', icon: 'download', run: () => exportSketchDxf(id) });
   if (f.type === 'plane') items.push({ label: f.visible ? 'Hide plane' : 'Show plane', icon: f.visible ? 'eyeOff' : 'eye', run: () => setPlaneVisible(id, !f.visible) });
   if (f.type === 'sketch')
     items.push({ label: 'Extrude profiles', icon: 'extrude', run: () => {

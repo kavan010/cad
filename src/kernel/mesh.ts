@@ -37,7 +37,7 @@ interface RawMesh {
   lineGroups: { start: number; count: number; hash: number }[];
 }
 
-function extractRaw(shape: TopoDS_Shape, lin: number, ang: number): RawMesh {
+export function extractRaw(shape: TopoDS_Shape, lin: number, ang: number): RawMesh {
   const O = oc();
   const raw = O.ReplicadMeshExtractor.extract(shape, lin, ang, false);
   let h = heap();

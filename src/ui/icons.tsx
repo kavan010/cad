@@ -142,4 +142,5 @@ export const FEATURE_ICONS: Record<string, IconName> = {
   pattern: 'patternCirc',
   loft: 'loft',
   sweep: 'sweep',
+  import: 'upload',
 };

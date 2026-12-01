@@ -1,6 +1,6 @@
 import type { TopoDS_Edge, TopoDS_Shape, TopoDS_Wire } from 'replicad-opencascadejs';
 import { add3, cross3, dist3, dot3, frameToWorld, len3, norm3, scale3, sub3, type Frame, type V3 } from '../core/math';
-import type { AxisRef, HoleFeature, LoftFeature, MirrorFeature, PatternFeature, PressPullFeature, RevolveFeature, ShellFeature, SweepFeature } from '../doc/types';
+import type { AxisRef, HoleFeature, ImportFeature, LoftFeature, MirrorFeature, PatternFeature, PressPullFeature, RevolveFeature, ShellFeature, SweepFeature } from '../doc/types';
 import { curvesFromSketch, curvePoint, type Curve2 } from '../sketch/geom';
 import { knotsWithMults } from '../sketch/spline';
 import {
@@ -758,4 +758,53 @@ export function evalSweep(f: SweepFeature, st: ModelState, version: string, want
   const toolMeshes = wantTools ? tools.map((t) => meshShape(t.shape)) : undefined;
   const state = applyTools(f.op, f.targets, tools, st, f.id, version, warnings);
   return { state, status: ok(warnings.join('; ') || undefined), toolMeshes };
+}
+
+// ---------- import ----------
+
+/** Solids of a STEP file, one body each. Faces are named by position (the file never changes). */
+export function evalImport(f: ImportFeature, st: ModelState, version: string): StepOutput {
+  const O = oc();
+  const FS = (O as unknown as { FS: { writeFile(p: string, d: string): void; unlink(p: string): void } }).FS;
+  const path = `/import_${f.id}.step`;
+  FS.writeFile(path, f.data);
+  const reader = new O.STEPControl_Reader();
+  try {
+    const st0 = reader.ReadFile(path) as unknown as string;
+    if (st0 !== 'IFSelect_RetDone') throw new FeatureError('The STEP file could not be read');
+    reader.TransferRoots(new O.Message_ProgressRange());
+    const shape = reader.OneShape();
+    let solids = solidsOf(shape).map((x) => x.Oriented(x.Orientation()));
+    if (!solids.length) {
+      // closed shells (surface models) become solids when possible
+      const shells = explore(shape, 'TopAbs_SHELL');
+      solids = shells.items.map((sh) => closedSolid(sh)).filter((x): x is TopoDS_Shape => !!x && Math.abs(volumeOf(x)) > 1e-9);
+      shells.dispose();
+    }
+    shape.delete();
+    if (!solids.length) throw new FeatureError('The STEP file contains no solid bodies');
+    const bodies = [...st.bodies];
+    let bodySeq = st.bodySeq;
+    solids.forEach((so, k) => {
+      let s1 = so;
+      if (volumeOf(so) < 0) {
+        s1 = so.Reversed();
+        so.delete();
+      }
+      const n = explore(s1, 'TopAbs_FACE');
+      const names = n.items.map((_x, i) => `${f.id}/b${k}:${i}`);
+      n.dispose();
+      const id = k === 0 ? f.id : `${f.id}.${k}`;
+      bodies.push(newBody(id, solids.length > 1 ? `${f.name} ${k + 1}` : f.name || `Body${bodySeq + 1}`, s1, names, `${version}:${id}`, f.id));
+      bodySeq++;
+    });
+    return { state: withBodies(st, bodies, bodySeq), status: ok() };
+  } finally {
+    reader.delete();
+    try {
+      FS.unlink(path);
+    } catch {
+      /* already gone */
+    }
+  }
 }

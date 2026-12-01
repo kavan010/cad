@@ -107,7 +107,7 @@ export interface RegenResult {
   ms: number;
 }
 
-export type ExportFormat = 'step' | 'stl' | 'brep';
+export type ExportFormat = 'step' | 'stl' | 'brep' | '3mf';
 
 export interface ExportRequest {
   doc: CadDocument;

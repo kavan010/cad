@@ -181,7 +181,18 @@ export interface SweepFeature extends FeatureBase {
   targets: string[] | null;
 }
 
+/** Geometry imported from a STEP file (kept in the document). */
+export interface ImportFeature extends FeatureBase {
+  type: 'import';
+  fileName: string;
+  format: 'step';
+  data: string;
+  /** Content hash: regeneration keys use it instead of the data. */
+  hash: string;
+}
+
 export type Feature =
+  | ImportFeature
   | SketchFeature
   | ExtrudeFeature
   | FilletFeature
@@ -236,6 +247,7 @@ export const FEATURE_LABELS: Record<FeatureType, string> = {
   pattern: 'Pattern',
   loft: 'Loft',
   sweep: 'Sweep',
+  import: 'Import',
 };
 
 export const activeCount = (doc: CadDocument) => (doc.marker === null ? doc.features.length : Math.min(doc.marker, doc.features.length));

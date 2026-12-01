@@ -3,7 +3,7 @@ import { activeCount, type BooleanOp, type Feature } from '../doc/types';
 import type { SketchData } from '../sketch/types';
 import { evalChamfer, evalCombine, evalExtrude, evalFillet, evalPlane, evalSketch, FeatureError, type StepOutput } from './features';
 import { cloneMesh, meshBody } from './mesh';
-import { evalHole, evalLoft, evalMirror, evalPattern, evalPressPull, evalRevolve, evalShell, evalSweep } from './advanced';
+import { evalHole, evalImport, evalLoft, evalMirror, evalPattern, evalPressPull, evalRevolve, evalShell, evalSweep } from './advanced';
 import { emptyState, type ModelState } from './model';
 import { disposeBody, type BodyState } from './naming';
 import { areaOf, occError, volumeOf } from './occ';
@@ -94,6 +94,8 @@ export class Regenerator {
         return evalLoft(f, st, stepKey, wantTools);
       case 'sweep':
         return evalSweep(f, st, stepKey, wantTools);
+      case 'import':
+        return evalImport(f, st, stepKey);
     }
   }
 
@@ -127,7 +129,9 @@ export class Regenerator {
         continue;
       }
       const wantTools = !!req.toolPreview && f.id === previewId;
-      const stepKey = hashString(key + '|' + stableStringify(f) + (wantTools ? '|tools' : ''));
+      // imported files are keyed by their content hash, not the (large) data
+      const keyed = f.type === 'import' ? { ...f, data: f.hash } : f;
+      const stepKey = hashString(key + '|' + stableStringify(keyed) + (wantTools ? '|tools' : ''));
       let entry = this.cache.get(stepKey);
       if (!entry) {
         const t0 = performance.now();
